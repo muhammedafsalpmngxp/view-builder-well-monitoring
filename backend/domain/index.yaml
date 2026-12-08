@@ -1,0 +1,65 @@
+# One entry per subject (area). A new subject = a rules file + an entry here; no code changes.
+database: AlTasnimBI
+
+areas:
+  flaf:
+    title: FLAF (flowline document) charts
+    # whole words, any case, matched against the request to pick the area
+    keywords: [flaf, flafs]
+    # the rules files the agents read, in order (relative to domain/)
+    files: [areas/flaf.md]
+    # rules sync: each copy is made from its master, with the listed sections and texts replaced
+    sync:
+      - master: D:/Afsal/projects/well-monitoring-git/well_monitoring/smartops/docs/viewbuild-glossary/flaf.md
+        copy: areas/flaf.md
+        replace_sections:
+          - heading: "### 8.1 What the platform runs"
+            text: |
+              ### 8.1 What the platform runs
+
+              - Start with `SET NOCOUNT ON;`.
+              - **Allowed, and nothing else:**
+                - `DECLARE @name TYPE = expression;`: one variable per statement, scalar types only;
+                - one final query: `SELECT ...` or `;WITH ... SELECT ...`, ending with `OPTION (MAXRECURSION 0)` when
+                  it reads `fn_GetPeriods`.
+              - **Not allowed:** temp tables (`#temp`), `INTO`, table variables, `SET` on any variable, `IF`, `BEGIN`,
+                `GO`, `EXEC`, `USE`, `PRINT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `DROP`, `CREATE`, and table hints
+                such as `WITH (NOLOCK)`. Write every step as a CTE.
+              - Every statement ends with `;`.
+              - **Exactly one result set:** the final `SELECT`.
+              - Every table is named in three parts: `[AlTasnimBI].[schema].[table]`.
+              - Never name a CTE after a keyword such as `Rows`, `Sequence` or `Values`.
+
+          - heading: "## 18. Reply format"
+            text: ""
+        replace_text:
+          - find: "Run the self-check (§19) and reply in the layout of §18."
+            replace: "Run the self-check (§19) and reply in the layout the prompt gives."
+    tables:
+      - well.well_master
+      - ref.cluster
+      - core.plant_description
+      - well.well_type
+      - dsq.drilling_sequence
+      - dbo.activity_taskplan_job_progress
+      - core.engineering_task_plan
+    table_functions: [dbo.fn_GetPeriods]
+    # FLAF is a client document: no crews, so no ATNM vs SC split
+    sc: false
+    # the exact @as_of expression the rules require (empty = no @as_of rule)
+    as_of: "CASE WHEN @end_date < CAST(GETDATE() AS DATE) THEN @end_date ELSE CAST(GETDATE() AS DATE) END"
+    parameters:
+      common: {start_date: DATE, end_date: DATE, cluster: NVARCHAR(500), plant: NVARCHAR(500)}
+      trend: {mode: VARCHAR(10)}
+      sc: {selected_period: NVARCHAR(50)}
+    # business values the rules declare as variables
+    values: [lead_days, flowline_lead_days, critical_window_days, action_days, lookahead_months]
+    # id columns that are text and must never be cast to a number
+    text_ids: [well_id]
+    # date columns stored as text: read them with TRY_CAST
+    date_columns: [ex_rig_on_date, flaf_issue_date, earl_start_date, earl_end_date, target_start_date, actual_start,
+                   actual_end]
+    # pieces of the cluster and plant filter; whitespace and case are ignored when matching
+    filter_markers: ["STRING_SPLIT(@cluster", "STRING_SPLIT(@plant"]
+    # the lookup table and column that hold cluster names (for the one-cluster test run)
+    cluster_names: ref.cluster.cluster_name

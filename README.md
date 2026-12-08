@@ -33,7 +33,7 @@ load_context ─► planner ─► sql_author ─► validator ─► sqlcheck �
 | `executor` | Runs each query read-only under the test filter sets (default, total, last year, one cluster). The exact text sent is validated again first |
 | `rowcheck` | Checks R01–R15 on the real rows (periods, series names, drilldown counts equal chart values, …) |
 | `verifier` | Judges the SQL and the rows against the rules and the request |
-| `finalize` | Picks the best attempt and writes `out/<run-id>/` |
+| `finalize` | Picks the best attempt and writes `backend/out/<run-id>/` |
 
 The database connection is opened read-only (`ApplicationIntent=ReadOnly`, `autocommit=False`) and is always rolled
 back and closed.
@@ -51,11 +51,11 @@ back and closed.
 
 ```powershell
 git clone -b dev-1.0 https://github.com/muhammedafsalpmngxp/view-builder-well-monitoring.git
-cd view-builder-well-monitoring
+cd view-builder-well-monitoring\backend
 
 # with an existing Python (example: the mycuda conda env)
 $py = "C:\Users\<you>\anaconda3\envs\mycuda\python.exe"
-& $py -m pip install -e ".[dev]"
+& $py -m pip install -r requirements-dev.txt
 ```
 
 Or in a fresh virtual environment:
@@ -63,16 +63,17 @@ Or in a fresh virtual environment:
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
+pip install -r requirements-dev.txt
 $py = "python"
 ```
 
-> Without installing, set `$env:PYTHONPATH = "src"` in the shell before each command instead.
+> All backend commands run from **`backend/`**. Nothing needs installing as a package: `python main.py` finds
+> `app/` next to it. (`pip install -e .` still works and adds the short command `sqlviewbuilder`.)
 
-## Configure `.env`
+## Configure `backend/.env`
 
 ```powershell
-copy .env.example .env
+copy .env.example .env      # in backend/
 notepad .env
 ```
 
@@ -93,35 +94,38 @@ notepad .env
 ## Run
 
 ```powershell
-# 1. check everything is ready: settings present, prompts and rules match, the database answers SELECT 1
-& $py -m sqlviewbuilder doctor
+cd backend
 
-# 2. read the tables' structure and values into cache/ (rebuilt automatically when older than 24 h)
-& $py -m sqlviewbuilder cache build
+# 1. check everything is ready: settings present, prompts and rules match, the database answers SELECT 1
+& $py main.py doctor
+
+# 2. read the tables' structure and values into backend/cache/ (rebuilt automatically when older than 24 h)
+& $py main.py cache build
 
 # 3a. build from the command line
-& $py -m sqlviewbuilder build "FLAF pending past their deadline by month, with plan and actual"
+& $py main.py build "FLAF pending past their deadline by month, with plan and actual"
 
-# 3b. or use the web page
-& $py -m sqlviewbuilder ui
+# 3b. or use the web page (same as: main.py ui)
+& $py serve.py
 #     then open http://127.0.0.1:8090
 ```
 
-When installed with `pip install -e .`, the short form `sqlviewbuilder <command>` works too.
+`python -m app <command>` is the same as `python main.py <command>`. When installed with `pip install -e .`, the
+short form `sqlviewbuilder <command>` works too.
 
 ### All commands
 
 | Command | What it does |
 |---|---|
-| `build "<request>"` | Runs the agents and writes `out/<run-id>/`. Exit code 0 = VERIFIED, 1 = NOT VERIFIED |
+| `build "<request>"` | Runs the agents and writes `backend/out/<run-id>/`. Exit code 0 = VERIFIED, 1 = NOT VERIFIED |
 | `build "<request>" --area flaf` | Names the subject instead of guessing it from the request |
 | `build "<request>" --outputs chart,drilldown,sc_drilldown` | Chooses the queries (chart and drilldown are always written) |
 | `build "<request>" --no-run` | Stops after the static checks: nothing is sent to the database |
 | `cache build [--area flaf]` | Rebuilds the cache of table structure and values |
 | `cache show <schema.table>` | Shows what the agents see for one table |
 | `validate <file.sql> [--area flaf]` | Runs the two safety checks on a SQL file |
-| `rules sync [--check]` | Updates `rules/areas/flaf.md` from its master copy (or only checks it) |
-| `ui` | Starts the web page on `127.0.0.1:8090` |
+| `rules sync [--check]` | Updates `backend/domain/areas/flaf.md` from its master copy (or only checks it) |
+| `ui` | Starts the web page on `127.0.0.1:8090` (same as `python serve.py`) |
 | `doctor` | Checks the settings and the database connection (never prints secret values) |
 
 ### The web page
@@ -134,7 +138,7 @@ When installed with `pip install -e .`, the short form `sqlviewbuilder <command>
 
 ---
 
-## Output: `out/<run-id>/`
+## Output: `backend/out/<run-id>/`
 
 `<run-id>` is `YYYYMMDD-HHMMSS-<subject>-<hash>`.
 
@@ -150,35 +154,51 @@ When installed with `pip install -e .`, the short form `sqlviewbuilder <command>
 
 ## Project layout
 
+The layout follows the Al-Tasnim DB Assistant: a `backend/` (Python, LangGraph, FastAPI) and a `frontend/`.
+
 ```
-config/
-  settings.yaml        model settings per agent, budget, limits, test filter sets, cache sizes, UI host/port
-  allowlist.yaml       the database, allowed functions and table functions, secret column markers
-prompts/
-  planner.md, sql_author.md, verifier.md   system prompts (the rules file is appended)
-  messages.yaml        user-message templates; the code only fills {PLACEHOLDERS}
-rules/
-  index.yaml           one entry per subject: keywords, rules files, tables, parameters, checks' inputs
-  areas/flaf.md        the FLAF business rules
-src/sqlviewbuilder/
-  graph.py, state.py, nodes/       the LangGraph pipeline
-  llm.py                           the model client (drops parameters a model rejects)
-  safety/                          the validator (tokens + sqlglot tree)
-  checks/static.py, checks/rows.py S01–S14 and R01–R15
-  cache/                           the structure and values cache
-  db/connection.py                 read-only SQL Server access
-  output/                          reply parsing, out/<run-id>/ writer
-  runner.py, __main__.py           build() and the command line
-  ui/server.py, ui/static/         the web page (FastAPI + server-sent events)
+backend/
+  main.py              the command line:  python main.py <command>
+  serve.py             the web UI:        python serve.py
+  requirements.txt, requirements-dev.txt, pyproject.toml
+  .env.example         copy to .env (secrets; never committed)
+  config/
+    settings.yaml      model settings per agent, budget, limits, test filter sets, cache sizes, UI host/port/page
+    allowlist.yaml     the database, allowed functions and table functions, secret column markers
+  domain/              the business rules
+    index.yaml         one entry per subject: keywords, rules files, tables, parameters, checks' inputs
+    areas/flaf.md      the FLAF business rules
+  prompts/
+    planner.md, sql_author.md, verifier.md   system prompts (the rules file is appended)
+    messages.yaml      user-message templates; the code only fills {PLACEHOLDERS}
+  app/
+    cli.py, runner.py              the command line and build()
+    config.py, llm.py              settings and .env; the model client (drops parameters a model rejects)
+    observability.py, tracing.py   rich console logging; trace.jsonl
+    rules.py                       picks the subject, reads domain/, rules sync
+    graph/
+      build.py, state.py           the LangGraph pipeline and its state
+      prompts.py, spec.py          prompt loading; the planner's spec
+      nodes/                       load_context, planner, sql_author, validator, sqlcheck, executor, rowcheck,
+                                   verifier, finalize (shared helpers in _common.py)
+    api/main.py                    the web server (FastAPI + server-sent events)
+    safety/                        the validator (tokens + sqlglot tree)
+    checks/static.py, checks/rows.py   S01-S14 and R01-R15
+    cache/                         the structure and values cache
+    db/connection.py               read-only SQL Server access
+    output/                        reply parsing, out/<run-id>/ writer
+  tests/               301 tests; fixtures/sql_good (must pass) and fixtures/sql_attack (91 scripts that must be refused)
+  cache/, out/         made at run time (ignored by git)
+frontend/
+  index.html           the web page (served by the backend; its folder is settings ui.frontend_dir)
 docs/
-  specs/2026-12-08-sql-viewbuilder-design.md   the design
+  specs/2026-12-08-sql-viewbuilder-design.md   the design (written before this layout: its paths are the old ones)
   reference/flaf-assembled/                    the FLAF reference queries
-tests/                 301 tests; fixtures/sql_good (must pass) and fixtures/sql_attack (91 scripts that must be refused)
 ```
 
 ### Adding a subject
 
-No code change: add `rules/areas/<subject>.md` and an entry in `rules/index.yaml` (keywords, files, tables,
+No code change: add `backend/domain/areas/<subject>.md` and an entry in `backend/domain/index.yaml` (keywords, files, tables,
 parameters, values, date and id columns, filter markers), then run `cache build --area <subject>`.
 
 ---
@@ -186,6 +206,7 @@ parameters, values, date and id columns, filter markers), then run `cache build 
 ## Tests
 
 ```powershell
+cd backend
 & $py -m pytest -q
 ```
 
@@ -196,9 +217,9 @@ with `$env:SVB_LIVE_TESTS = "1"`.
 
 | Symptom | Fix |
 |---|---|
-| `doctor`: LLM or database settings FAIL | Fill `.env` (see above) |
+| `doctor`: LLM or database settings FAIL | Fill `backend/.env` (see above) |
 | `Data source name not found` / driver error | Install ODBC Driver 18, or set `SVB_DB_DRIVER` to the installed one |
 | Certificate error on connect | `SVB_DB_TRUST_SERVER_CERTIFICATE=yes` |
 | `The request names no subject` | Use a subject keyword (e.g. *FLAF*) or `--area flaf` |
 | A model rejects `temperature` / `reasoning_effort` | Nothing to do: the client drops it and retries automatically |
-| NOT VERIFIED | Read `out/<run-id>/report.md`; fix prompts or rules first, code last |
+| NOT VERIFIED | Read `backend/out/<run-id>/report.md`; fix prompts or rules first, code last |

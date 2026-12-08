@@ -1,0 +1,88 @@
+# How the pipeline behaves. No secrets here: those are in .env.
+
+llm:
+  timeout_seconds: 300
+  retries: 2
+  temperature: 0              # dropped automatically for a model that refuses it
+  max_output_tokens: 0        # 0 = the model's own limit
+  agents:                     # json: ask for a JSON object; reasoning_effort: blank = not sent
+    planner:    {json: true,  reasoning_effort: medium}
+    sql_author: {json: false, reasoning_effort: high}
+    verifier:   {json: true,  reasoning_effort: high}
+
+budget:
+  max_author_calls: 4         # the first attempt plus 3 repairs, for any reason
+  planner_retries: 1
+  verifier_reformat: 1
+
+limits:
+  max_sql_chars: 100000
+  max_statements: 40
+  connect_timeout_seconds: 20
+  run_timeout_seconds: 120
+  run_max_rows: 50000
+  slow_seconds: 60
+  amount_tolerance: 0.001
+
+review:                       # rows shown to the verifier per test run
+  chart_rows: 40
+  drilldown_rows: 30
+
+cache:
+  dir: cache
+  max_age_hours: 24
+  max_values: 30              # common values kept per text column
+  max_distinct_for_values: 200
+  sample_rows: 200000         # larger tables are profiled on TOP (sample_rows)
+  small_table_rows: 50        # tables this small give value hints
+  profile_timeout_seconds: 120
+  prompt_values: 15           # values per column shown to the agents
+  prompt_value_chars: 60
+  prompt_budget_chars: 40000
+
+periods:
+  function: dbo.fn_GetPeriods
+  modes: [weekly, monthly, quarterly, yearly, total]
+  partial_modes: [weekly]
+  mode_parameter: mode        # the trend parameter that picks the period mode
+  label_column: period_label  # the function's label column: R05 compares the chart's periods with it
+  order_column: seq           # the column that orders the periods
+  total_mode: total           # this mode gives one period, labelled total_label, without reading the function
+  total_label: Total
+
+columns:
+  category: Category
+  value: Value
+  parameter: Parameter
+  period: Period
+  company_type: Company Type
+
+company_types: [Subcontractor, ATNM]
+
+# Each query runs under these filter sets. "set" replaces parameter defaults with SQL expressions.
+# {CLUSTER} becomes the first cluster name in the cache.
+test_runs:
+  - name: default
+    for: [trend, status, tile]
+    set: {}
+  - name: total
+    for: [trend]
+    set: {mode: "'total'"}
+  - name: last_year
+    for: [trend, status, tile]
+    set: {start_date: "DATEFROMPARTS(YEAR(GETDATE()) - 1, 1, 1)", end_date: "DATEFROMPARTS(YEAR(GETDATE()) - 1, 12, 31)"}
+  - name: one_cluster
+    for: [trend, status, tile]
+    set: {cluster: "N'{CLUSTER}'"}
+
+output:
+  dir: out
+
+logging:
+  prompts: summary            # summary | full (SVB_LOG_PROMPTS overrides)
+  rows: 8                     # result rows printed per run
+
+ui:
+  host: 127.0.0.1
+  port: 8090
+  frontend_dir: ../frontend   # the page the server serves, relative to backend/
