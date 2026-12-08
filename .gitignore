@@ -11,6 +11,8 @@
 /backend/cache/
 # one folder per run: SQL, meta, report, trace, full prompts
 /backend/out/
+# the rotating log file of every run
+/backend/logs/
 
 # ── Python ────────────────────────────────────────────────────────────
 __pycache__/

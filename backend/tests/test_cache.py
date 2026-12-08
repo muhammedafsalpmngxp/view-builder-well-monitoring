@@ -206,3 +206,36 @@ def test_corpus_first_value_and_distinct_count(built):
     assert context.first_value(data, "ref.cluster.cluster_name") == "East"
     assert context.distinct_count(data, "ref.cluster.cluster_name") == 3
     assert context.first_value(data, "bad") == ""
+# ── the one-cluster test run (bug fix 2026-12-08: it took the alphabetically first cluster, which had no records) ──
+
+CLUSTER_AREA = Area(name="t", tables=TABLES, cluster_names="ref.cluster.cluster_name", cluster_key="cluster_code",
+                    cluster_used_in="well.well_master.cluster_code")
+
+
+def test_the_cache_ranks_clusters_by_the_records_that_use_them_and_the_test_run_takes_the_first(tmp_home):
+    cfg = get_config()
+    db = fake_catalog().add("AS records", ["name", "records"], [["South", 7], ["North", 2]])
+    folder = store.cache_dir(cfg, TABLES)
+    Builder(cfg, db).build(TABLES, [], AREA.date_columns, folder, cluster=CLUSTER_AREA)
+    sql = next(s for s in db.sent if "AS records" in s)
+    assert gate_problems(sql, cfg.allowlist, cfg.settings.limits) == []
+    assert "JOIN [AlTasnimBI].[well].[well_master] AS u ON u.[cluster_code] = c.[cluster_code]" in sql
+    data = context.load(folder)
+    assert data.meta["cluster_ranked"] == [["South", 7], ["North", 2]]
+    assert context.test_cluster(data, CLUSTER_AREA) == "South"
+
+
+def test_without_a_ranking_the_test_run_takes_the_most_frequent_cached_name_then_the_first_by_name(built):
+    _cfg, _db, folder = built
+    data = context.load(folder)
+    assert context.test_cluster(data, CLUSTER_AREA) == "East"            # the cache was built without the link
+    data.profiles["ref.cluster"]["cluster_name"]["values"] = [["aml", 1], ["Bravo", 4], ["Ab", 4]]
+    assert context.test_cluster(data, CLUSTER_AREA) == "Ab"
+
+
+def test_a_cluster_link_outside_the_area_tables_is_not_queried(tmp_home):
+    cfg = get_config()
+    db = fake_catalog()
+    bad = CLUSTER_AREA.model_copy(update={"cluster_used_in": "dbo.secret.cluster_code"})
+    Builder(cfg, db).build(TABLES, [], AREA.date_columns, store.cache_dir(cfg, TABLES), cluster=bad)
+    assert not any("AS records" in s for s in db.sent)

@@ -386,11 +386,11 @@ A window is a date range the request fixes from `@as_of` instead of the dashboar
 
 ### 7.13 Text values
 
-- The platform rejects a text value in the SQL that does not appear in a published chart, in the request or in the
+- The platform rejects a text value in the SQL that does not appear in these rules, in the request or in the
   data. Text values are: status and criticality names, band names, task names, codes, series names written in a
   drilldown.
 - Use only the text values of this file and the request.
-- The status names of §5.2 are business terms published charts do not write. When the request does not use the
+- The status names of §5.2 are business terms the data does not hold. When the request does not use the
   status names it asks for, still use §5.2's names and add
   `ASSUMED: status names from the FLAF definitions; the known-values check may flag them.` to `notes`.
 

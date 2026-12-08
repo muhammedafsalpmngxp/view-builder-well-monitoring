@@ -7,7 +7,7 @@ declare_types: [DATE, DATETIME, DATETIME2, INT, BIGINT, SMALLINT, BIT, DECIMAL, 
 
 # Functions, in sqlglot's own class names (sqlglot 30.22 reads T-SQL into these).
 # Generated on 2026-12-08 from the 17 FLAF template queries (tests/fixtures/sql_good), then a few close relatives
-# added by hand (marked +). sqlglot maps T-SQL names to its classes: CHARINDEX -> StrPosition,
+# added by hand (marked +), then more read-only built-ins for charts beyond the samples (marked ++, same day). sqlglot maps T-SQL names to its classes: CHARINDEX -> StrPosition,
 # GETDATE() -> CurrentTimestamp, CAST('19000101' AS DATE) -> TimeStrToTime / TsOrDsToDate, IIF -> If, EOMONTH -> LastDay.
 functions:
   - And
@@ -55,9 +55,16 @@ functions:
   - DenseRank    # +
   - Lag          # +
   - Lead         # +
+  - Extract      # ++ DATEPART
+  - GroupConcat  # ++ STRING_AGG
+  - ConcatWs     # ++ CONCAT_WS
+  - Sign         # ++
+  - FirstValue   # ++
+  - LastValue    # ++
+  - Ntile        # ++
 
 # Functions sqlglot does not know by class (called by name).
-anonymous_functions: [STRING_SPLIT]
+anonymous_functions: [STRING_SPLIT, PATINDEX]
 
 # Table functions (FROM / APPLY). STRING_SPLIT has no schema; the others are written in three parts.
 table_functions: [string_split, dbo.fn_GetPeriods]

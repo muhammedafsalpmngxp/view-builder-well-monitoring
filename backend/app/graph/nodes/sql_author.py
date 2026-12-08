@@ -1,11 +1,13 @@
 """sql_author (LLM, design 8.3): writes the queries. Each call is one attempt under the budget; a reply that cannot
-be read is an attempt too, and a reply that repeats earlier SQL ends the run."""
+be read is an attempt too. A reply that repeats earlier SQL ends the run, unless all that went wrong last time was a
+temporary database error (settings limits.transient_db_errors): then the same SQL runs again."""
 from __future__ import annotations
 
 from app import observability as log
 from app.graph import prompts
 from app.checks.model import FAIL, check
-from app.graph.nodes._common import Deps, area_of, dumps, normalized, ordered, spec_of
+from app.graph.nodes._common import (Deps, area_of, check_calls_spent, dumps, normalized, only_transient_errors,
+                                     ordered, spec_of)
 from app.output.parse import ParseError, layout, parse_author
 
 
@@ -34,16 +36,16 @@ def run(state: dict, deps: Deps) -> dict:
     feedback = state.get("feedback", "")
     history = None
     if state.get("parse_error"):                        # a reformat: the bad reply and what was wrong with it
-        user = f"{request}\n\n{final}"
+        # the problems of the attempt before the unreadable reply are still to be fixed: keep them in the request
+        retry = state.get("retry_feedback", "")
         history = [("assistant", state.get("reply_raw", "")), ("user", feedback)]
-    elif feedback:
-        user = f"{request}\n\n{feedback}\n\n{final}"
     else:
-        user = f"{request}\n\n{final}"
+        retry = feedback
+    user = "\n\n".join(p for p in (request, retry, final) if p)
 
     reply = deps.llm.chat("sql_author", system, user, history)
     calls = state.get("author_calls", 0) + 1
-    budget = cfg.settings.budget.max_author_calls
+    budget = cfg.settings.budget.total_author_calls
     base = {"reply_raw": reply.text, "author_calls": calls, "validation": [], "static_checks": [], "runs": {},
             "periods": {}, "row_checks": [], "review": {}}
     try:
@@ -53,24 +55,30 @@ def run(state: dict, deps: Deps) -> dict:
         attempt = {"n": calls, "queries": {}, "meta": {}, "parse_error": error, "feedback": feedback,
                    "validation": [check("P01", "all", FAIL, "the reply layout", error)], "static_checks": [],
                    "runs": {}, "row_checks": [], "review": {}}
-        out = {**base, "queries": {}, "meta": {}, "parse_error": error, "attempt_open": True,
+        out = {**base, "queries": {}, "meta": {}, "parse_error": error, "attempt_open": True, "retry_feedback": retry,
                "attempts": [*state.get("attempts", []), attempt],
                "feedback": prompts.message("reformat", ERROR=error),
                "_summary": f"attempt {calls}: the reply could not be read ({error})", "_status": "fail"}
-        if calls >= budget:
+        if check_calls_spent({**state, "author_calls": calls}, deps):
             out.update(stop_reason="budget", _status="stop")
         return out
 
     key = normalized(queries)
-    if key in state.get("tried", []):
-        return {**base, "attempt_open": False, "stop_reason": "repeated",
-                "_summary": f"attempt {calls} repeats earlier SQL: stopping", "_status": "stop"}
+    tried = state.get("tried", [])
+    if key in tried:
+        last = (state.get("attempts") or [{}])[-1]
+        if not only_transient_errors(last, deps):
+            return {**base, "attempt_open": False, "stop_reason": "repeated",
+                    "_summary": f"attempt {calls} repeats earlier SQL: stopping", "_status": "stop"}
+        log.info(f"attempt {calls} repeats the SQL that hit a temporary database error: running it again")
+    else:
+        tried = [*tried, key]
     for q in ordered(queries):
         log.sql(f"attempt {calls} · {q}", queries[q])
     attempt = {"n": calls, "queries": queries, "meta": meta, "feedback": feedback, "validation": [],
                "static_checks": [], "runs": {}, "row_checks": [], "review": {}}
-    return {**base, "queries": queries, "meta": meta, "parse_error": "", "feedback": "",
-            "tried": [*state.get("tried", []), key], "attempts": [*state.get("attempts", []), attempt],
+    return {**base, "queries": queries, "meta": meta, "parse_error": "", "feedback": "", "retry_feedback": "",
+            "tried": tried, "attempts": [*state.get("attempts", []), attempt],
             "attempt_open": True,
             "_summary": f"attempt {calls} of {budget}: " + ", ".join(f"{q} {len(queries[q]):,} chars"
                                                                    for q in ordered(queries))}

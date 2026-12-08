@@ -70,7 +70,20 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"
 const time = (t) => new Date(t * 1000).toLocaleTimeString();
 let areas = [];
 
-fetch("/api/areas").then(r => r.json()).then(list => {
+// The API key: only when the server has SVB_API_KEY set. Asked once per tab, kept in sessionStorage.
+let apiKey = sessionStorage.getItem("svbApiKey") || "";
+async function api(url, opts = {}) {
+  const headers = {...(opts.headers || {}), ...(apiKey ? {"X-API-Key": apiKey} : {})};
+  const resp = await fetch(url, {...opts, headers});
+  if (resp.status === 401) {
+    const key = (prompt("This server needs an API key:") || "").trim();
+    if (key) { apiKey = key; sessionStorage.setItem("svbApiKey", key); return api(url, opts); }
+  }
+  return resp;
+}
+const keyQuery = () => apiKey ? `?api_key=${encodeURIComponent(apiKey)}` : "";
+
+api("/api/areas").then(r => r.json()).then(list => {
   areas = list;
   for (const a of list) $("area").insertAdjacentHTML("beforeend", `<option value="${esc(a.name)}">${esc(a.title || a.name)}</option>`);
   showSc();
@@ -123,7 +136,7 @@ function render(e) {
 const NAMES = {chart: "Chart SQL", drilldown: "Drilldown SQL", sc_drilldown: "Latest ATNM vs SC Drilldown SQL"};
 let current = null;
 async function finish() {
-  const r = await (await fetch(`/api/runs/${current}`)).json();
+  const r = await (await api(`/api/runs/${current}`)).json();
   const res = r.result || {};
   $("badge").innerHTML = `<span class="badge ${res.verified ? "yes" : "no"}">${res.verified ? "VERIFIED" : "NOT VERIFIED"}</span>`;
   let html = `<p class="mute">stop: <b>${esc(res.stop_reason)}</b>${res.best_attempt ? ` · best attempt ${res.best_attempt} of ${res.attempts}` : ""}${res.out_dir ? ` · files: <code>${esc(res.out_dir)}</code>` : ""}</p>`;
@@ -147,11 +160,11 @@ $("go").onclick = async () => {
   $("result").innerHTML = `<span class="mute">The agents are working: follow the live log.</span>`;
   const body = {request, area: $("area").value, no_run: $("norun").checked,
                 outputs: ["chart", "drilldown", ...($("sc").checked ? ["sc_drilldown"] : [])]};
-  const resp = await fetch("/api/runs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const resp = await api("/api/runs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   if (!resp.ok) { $("go").disabled = false; $("badge").innerHTML = ""; return alert((await resp.json()).detail); }
   current = (await resp.json()).id;
   $("runid").textContent = current;
-  const src = new EventSource(`/api/runs/${current}/events`);
+  const src = new EventSource(`/api/runs/${current}/events${keyQuery()}`);
   src.onmessage = (m) => { const e = JSON.parse(m.data); render(e); if (e.kind === "done") src.close(); };
   src.onerror = () => { src.close(); finish(); };
 };

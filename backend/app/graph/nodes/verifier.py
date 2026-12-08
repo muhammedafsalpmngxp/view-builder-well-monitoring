@@ -1,5 +1,6 @@
 """verifier (LLM, design 8.8): judges the queries against the rules, the spec and the real rows. Fresh context, no
-history. An unreadable reply gets one reformat; a second one counts as a fix with one high issue."""
+history. An unreadable reply, or a "fix" that names no high or medium issue, is asked again (settings
+budget.verifier_reformat); if there is still no usable verdict the run stops NOT VERIFIED without an author call."""
 from __future__ import annotations
 
 from typing import Any
@@ -61,25 +62,44 @@ def run(state: dict, deps: Deps) -> dict:
                            CHECKS="\n".join(f"{c['status']} {line(c)}" for c in all_checks(attempt)),
                            RESULTS=results_text(state.get("runs", {}), cfg.settings.review))
     history: list[tuple[str, str]] = []
-    review = None
+    review, unclear = None, None
     for _ in range(1 + cfg.settings.budget.verifier_reformat):
         reply = deps.llm.chat("verifier", system, user, history=history or None)
         try:
-            review = _review(parse_json(reply.text))
-            break
+            got = _review(parse_json(reply.text))
         except ParseError as exc:
             history += [("assistant", reply.text), ("user", prompts.message("reformat_json", ERROR=str(exc)))]
+            continue
+        if got["verdict"] == "fix" and not any(i["severity"] in SERIOUS for i in got["issues"]):
+            # a "fix" with nothing the author must change: ask again rather than spend an author call on it
+            unclear = got
+            history += [("assistant", reply.text), ("user", prompts.message("verifier_unclear"))]
+            continue
+        review = got
+        break
     if review is None:
-        review = {"verdict": "fix", "issues": [{"severity": "high", "query": "all", "rule": "", "text": UNREADABLE}]}
+        # no usable verdict: the run stops NOT VERIFIED; the author is not called for a problem nobody named
+        reason = "verifier_unclear" if unclear is not None else "verifier_unreadable"
+        text = ('the verifier said "fix" but named no high or medium issue' if unclear is not None else UNREADABLE)
+        review = {"verdict": "fix", "passed": False,
+                  "issues": [*(unclear or {}).get("issues", []),
+                             {"severity": "high", "query": "all", "rule": "", "text": text}]}
+        log.warn(f"verifier: {text}")
+        attempts = record(state, review=review)
+        return {"review": review, "attempts": attempts, "stop_reason": reason, "error": text,
+                "_summary": f"{text}: stopping, not verified", "_status": "stop"}
     review["passed"] = review_passed(review)
     for i in review["issues"]:
         (log.warn if i["severity"] in SERIOUS else log.info)(f"verifier {i['severity']} · {i['query']}: {i['text']}")
     attempts = record(state, review=review)
     serious = sum(1 for i in review["issues"] if i["severity"] in SERIOUS)
     summary = f"{review['verdict']} · {len(review['issues'])} issue(s), {serious} high or medium"
-    out = {"review": review, "attempts": attempts, "_summary": summary}
+    # the issues stay open (sent with every retry) until the verifier judges the next attempt
+    open_issues = [] if review["passed"] else [{**i, "attempt": attempt.get("n")} for i in review["issues"]
+                                               if i["severity"] in SERIOUS]
+    out = {"review": review, "attempts": attempts, "open_issues": open_issues, "_summary": summary}
     if review["passed"]:
         out.update(stop_reason="verified")
     else:
-        out.update(send_back(state, deps, attempts[-1], summary))
+        out.update(send_back(state, deps, attempts[-1], summary, by="verifier"))
     return out

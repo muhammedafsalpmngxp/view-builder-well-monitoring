@@ -20,6 +20,7 @@ MESSAGES: dict[str, set[str]] = {
     "reformat": {"ERROR"},
     "verifier_request": {"REQUEST", "SPEC", "QUERIES", "CHECKS", "RESULTS", "NOTES"},
     "reformat_json": {"ERROR"},
+    "verifier_unclear": set(),
 }
 _PLACEHOLDER = re.compile(r"\{([A-Z][A-Z0-9_]*)\}")
 RULES_HEADING = "\n\n---\n\n# BUSINESS RULES\n\nThe rules below decide the business logic. Follow them exactly.\n\n"

@@ -2,7 +2,8 @@
 
 - ``ChatOpenAI`` on the OpenAI-compatible endpoint in ``.env`` (base URL, model, key). Azure gets the key as an
   ``api-key`` header; every other provider as a Bearer token.
-- Each agent's settings come from ``settings.yaml: llm`` (temperature, reasoning effort, JSON mode, output limit).
+- One model (SVB_LLM_MODEL) for every agent. Each agent's settings come from ``settings.yaml: llm`` (temperature,
+  reasoning effort, JSON mode, output limit).
 - A model that rejects one of those optional parameters is asked again without it; the rejection is remembered per
   model for the rest of the process.
 - Usage is added up per agent. Every full prompt and reply is saved under ``<out_dir>/llm/``; the console shows them
@@ -78,20 +79,20 @@ class Llm:
         self.usage: dict[str, dict[str, int]] = {}
         self.calls = 0
 
-    def _params(self, agent: str) -> dict[str, Any]:
+    def _params(self, agent: str, model: str) -> dict[str, Any]:
         a = self.settings.agents.get(agent)
         params = {"temperature": self.settings.temperature,
                   "reasoning_effort": (a.reasoning_effort if a else "") or "",
                   "response_format": bool(a.json_) if a else False,
                   "max_tokens": self.settings.max_output_tokens or None}
         for name, _words in _OPTIONAL:
-            if (self.env.model, name) in _REJECTED:
+            if (model, name) in _REJECTED:
                 params[name] = None
         return params
 
-    def _build(self, params: dict[str, Any]) -> Any:
+    def _build(self, params: dict[str, Any], model: str) -> Any:
         kwargs: dict[str, Any] = {
-            "model": self.env.model, "base_url": self.env.base_url.rstrip("/"), "api_key": self.env.api_key,
+            "model": model, "base_url": self.env.base_url.rstrip("/"), "api_key": self.env.api_key,
             "default_headers": {"api-key": self.env.api_key} if self.env.provider == "azure" else None,
             "timeout": self.settings.timeout_seconds, "max_retries": self.settings.retries,
         }
@@ -114,14 +115,15 @@ class Llm:
         model's own bad reply and the parser's complaint."""
         self.calls += 1
         call_no = self.calls
-        params = self._params(agent)
+        model = self.env.model
+        params = self._params(agent, model)
         shown = {k: v for k, v in params.items() if _sent(v)}
         sent_user = user + "".join(f"\n\n[{role}]\n{text}" for role, text in history or [])
-        log.llm_request(agent, self.env.model, shown, system, sent_user, call_no)
+        log.llm_request(agent, model, shown, system, sent_user, call_no)
         started = time.perf_counter()
         while True:
             try:
-                reply = self._build(params).invoke([("system", system), ("user", user), *(history or [])])
+                reply = self._build(params, model).invoke([("system", system), ("user", user), *(history or [])])
                 break
             except Exception as exc:  # noqa: BLE001 - every provider error is judged here
                 message = str(exc).lower()
@@ -130,13 +132,13 @@ class Llm:
                 if rejected is None:
                     ms = int((time.perf_counter() - started) * 1000)
                     error = self._clean(f"{type(exc).__name__}: {exc}")
-                    log.llm_response(agent, self.env.model, "", {}, ms, call_no, error=error)
-                    self._save(call_no, agent, shown, system, sent_user, "", {}, ms, error)
+                    log.llm_response(agent, model, "", {}, ms, call_no, error=error)
+                    self._save(call_no, agent, model, shown, system, sent_user, "", {}, ms, error)
                     raise LlmError(f"The model call failed ({agent}): {error[:600]}") from None
-                _REJECTED.add((self.env.model, rejected))
+                _REJECTED.add((model, rejected))
                 params[rejected] = None
                 shown.pop(rejected, None)
-                log.warn(f"{self.env.model} rejects {rejected}: asking again without it")
+                log.warn(f"{model} rejects {rejected}: asking again without it")
         ms = int((time.perf_counter() - started) * 1000)
         text, usage = _text(getattr(reply, "content", "")), _usage(reply)
         total = self.usage.setdefault(agent, {"calls": 0, "input_tokens": 0, "output_tokens": 0,
@@ -145,17 +147,17 @@ class Llm:
         total["ms"] += ms
         for k, v in usage.items():
             total[k] += v
-        log.llm_response(agent, self.env.model, text, usage, ms, call_no)
-        self._save(call_no, agent, shown, system, sent_user, text, usage, ms, "")
-        return Reply(text=text, model=self.env.model, ms=ms, usage=usage)
+        log.llm_response(agent, model, text, usage, ms, call_no)
+        self._save(call_no, agent, model, shown, system, sent_user, text, usage, ms, "")
+        return Reply(text=text, model=model, ms=ms, usage=usage)
 
-    def _save(self, call_no: int, agent: str, params: dict[str, Any], system: str, user: str, text: str,
-              usage: dict[str, int], ms: int, error: str) -> None:
+    def _save(self, call_no: int, agent: str, model: str, params: dict[str, Any], system: str, user: str,
+              text: str, usage: dict[str, int], ms: int, error: str) -> None:
         if self.out_dir is None:
             return
         folder = Path(self.out_dir) / "llm"
         folder.mkdir(parents=True, exist_ok=True)
-        body = (f"# {agent}, call {call_no}\n\nmodel: {self.env.model} · params: {params} · {ms:,} ms · "
+        body = (f"# {agent}, call {call_no}\n\nmodel: {model} · params: {params} · {ms:,} ms · "
                 f"usage: {usage}\n\n## System prompt\n\n{system}\n\n## User message\n\n{user}\n\n"
                 + (f"## Error\n\n{error}\n" if error else f"## Reply\n\n{text}\n"))
         (folder / f"{call_no:02d}-{agent}.md").write_text(self._clean(body), encoding="utf-8")

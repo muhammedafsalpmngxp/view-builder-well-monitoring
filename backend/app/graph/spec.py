@@ -1,6 +1,7 @@
 """The planner's spec (design 8.2) and the code checks on it."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -12,6 +13,8 @@ KINDS = ("trend", "status", "tile")
 AGGREGATES = ("count_distinct", "avg", "pct", "difference", "zero")
 #: Aggregates whose value equals the number of drilldown rows.
 COUNTED = ("count_distinct",)
+#: a value name: a plain snake_case identifier, declared as @name
+VALUE_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 
 
 class Measure(BaseModel):
@@ -85,9 +88,15 @@ def check_spec(raw: Any, area: Area, settings: Settings, outputs_limit: list[str
     if extra_tables:
         errors.append("tables not in this subject's rules: " + ", ".join(extra_tables)
                       + f". Allowed: {', '.join(area.tables)}.")
-    unknown_values = sorted(set(spec.values) - set(area.values))
-    if unknown_values:
-        errors.append("values not defined by the rules: " + ", ".join(unknown_values) + ".")
+    # the rules' values, or a new one the rules call for (a window length, a threshold): a snake_case name that is
+    # not a dashboard parameter, whose defaults the rules fix
+    reserved = {p.lower() for p in area.params_for("trend", sc=True)} | {"as_of"}
+    bad_names = sorted(n for n in spec.values if not VALUE_NAME.fullmatch(n))
+    if bad_names:
+        errors.append("value names must be lower-case snake_case: " + ", ".join(bad_names) + ".")
+    clash = sorted(n for n in spec.values if n.lower() in reserved and n not in bad_names)
+    if clash:
+        errors.append("values may not reuse a dashboard parameter: " + ", ".join(clash) + ".")
     outputs = [o.strip().lower() for o in spec.outputs] or ["chart", "drilldown"]
     for must in ("chart", "drilldown"):
         if must not in outputs:

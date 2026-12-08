@@ -31,6 +31,7 @@ class BuildState(TypedDict, total=False):
     queries: dict[str, str]         # {"chart": ..., "drilldown": ..., "sc_drilldown": ...}
     meta: dict                      # the author's META block
     author_calls: int
+    verifier_repairs: int           # author calls made for the verifier's "fix" (their own budget)
     tried: list[str]                # normalized SQL of earlier attempts, to catch repeats
     parse_error: str                # the last reply could not be read: the next call asks for a reformat
 
@@ -41,13 +42,16 @@ class BuildState(TypedDict, total=False):
     periods: dict                   # {test_run: fn_GetPeriods labels, or None when they could not be read}
     row_checks: list[dict]
     review: dict                    # {"verdict": "pass|fix", "issues": [...]}
+    open_issues: list[dict]         # the last verifier's high and medium issues, with the attempt they were found in;
+    #                                 sent with every retry until the verifier judges again
 
     # loop
     feedback: str                   # the message sent back to the author
+    retry_feedback: str             # the last retry message (problems + previous SQL), kept across a reformat
     attempts: list[dict]            # every attempt: queries, meta, checks, runs, review
     attempt_open: bool              # attempts[-1] is still being checked (sql_author opens it, finalize closes it)
     stop_reason: str                # verified | budget | repeated | planner_failed | no_rules | no_run | unsafe
-    #                                 | llm_error | db_error
+    #                                 | llm_error | db_error | verifier_unreadable | verifier_unclear
     error: str                      # the message that goes with a stop that is not a check result
 
     # finalize

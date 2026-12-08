@@ -37,9 +37,15 @@ class LlmSettings(BaseModel):
 
 
 class Budget(BaseModel):
-    max_author_calls: int = 4
+    max_author_calls: int = 4          # the first attempt plus repairs after failed code checks
+    max_verifier_repairs: int = 2      # extra author calls kept for the verifier's "fix"
     planner_retries: int = 1
     verifier_reformat: int = 1
+
+    @property
+    def total_author_calls(self) -> int:
+        """The most author calls one run can make."""
+        return self.max_author_calls + self.max_verifier_repairs
 
 
 class Limits(BaseModel):
@@ -50,6 +56,7 @@ class Limits(BaseModel):
     run_max_rows: int = 50000
     slow_seconds: int = 60
     amount_tolerance: float = 0.001
+    transient_db_errors: list[str] = []   # database errors after which the same SQL may run again
 
 
 class Review(BaseModel):
@@ -98,12 +105,18 @@ class TestRun(BaseModel):
 class Logging(BaseModel):
     prompts: str = "summary"
     rows: int = 8
+    file: str = ""                  # the rotating log file, relative to the project folder; blank = none
+    file_max_bytes: int = 5_000_000
+    file_backups: int = 5
+    file_line_chars: int = 4000
 
 
 class Ui(BaseModel):
     host: str = "127.0.0.1"
     port: int = 8090
     frontend_dir: str = "../frontend"   # relative to the project folder (backend/)
+    cors_origins: list[str] = []          # other sites allowed to call the API from a browser; [] = none
+    max_parallel_runs: int = 2            # runs at the same time; more are refused (429) to spare the model and database
 
 
 class Settings(BaseModel):
@@ -168,6 +181,10 @@ class Env(BaseModel):
     db: DbEnv
     llm: LlmEnv
     log_prompts: str = "summary"
+    log_file: str | None = None     # SVB_LOG_FILE: replaces settings logging.file when set (blank = no file)
+    api_key: str = ""               # SVB_API_KEY: when set, the API needs it (X-API-Key header); blank = open
+    max_author_calls: int | None = None       # SVB_MAX_AUTHOR_CALLS: replaces settings budget when set
+    max_verifier_repairs: int | None = None   # SVB_MAX_VERIFIER_REPAIRS: replaces settings budget when set
 
 
 class Config(BaseModel):
@@ -189,6 +206,20 @@ def _yaml(path: Path) -> dict[str, Any]:
     return data
 
 
+def _env_int(name: str, minimum: int) -> int | None:
+    """A whole number from the environment; blank or unset = None (use settings.yaml)."""
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be a whole number (got {raw!r})") from None
+    if value < minimum:
+        raise ValueError(f"{name} must be at least {minimum} (got {value})")
+    return value
+
+
 def _env() -> Env:
     g = os.environ.get
     db = DbEnv(
@@ -207,7 +238,10 @@ def _env() -> Env:
         model=g("SVB_LLM_MODEL", ""),
         provider=(g("SVB_LLM_PROVIDER") or "openai").lower(),
     )
-    return Env(db=db, llm=llm, log_prompts=(g("SVB_LOG_PROMPTS") or "").lower())
+    return Env(db=db, llm=llm, log_prompts=(g("SVB_LOG_PROMPTS") or "").lower(), log_file=g("SVB_LOG_FILE"),
+               api_key=g("SVB_API_KEY", ""),
+               max_author_calls=_env_int("SVB_MAX_AUTHOR_CALLS", 1),
+               max_verifier_repairs=_env_int("SVB_MAX_VERIFIER_REPAIRS", 0))
 
 
 @lru_cache(maxsize=1)
@@ -219,6 +253,12 @@ def get_config() -> Config:
     env = _env()
     if env.log_prompts:
         settings.logging.prompts = env.log_prompts
+    if env.log_file is not None:
+        settings.logging.file = env.log_file.strip()
+    if env.max_author_calls is not None:
+        settings.budget.max_author_calls = env.max_author_calls
+    if env.max_verifier_repairs is not None:
+        settings.budget.max_verifier_repairs = env.max_verifier_repairs
     return Config(home=root, settings=settings, allowlist=allow, env=env)
 
 

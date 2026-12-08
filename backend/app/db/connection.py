@@ -8,14 +8,31 @@ close, whatever happened. The real guarantee is a read-only login (design 12.1);
 from __future__ import annotations
 
 import re
+import struct
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, time as dtime
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
 from app.config import Config, DbEnv, get_config
 from app.safety.gate import Refused, gate_problems
+
+
+#: ODBC type code of SQL Server's datetimeoffset (SQL_SS_TIMESTAMPOFFSET). pyodbc has no decoder for it, so any
+#: query returning such a column fails ("ODBC SQL type -155 is not yet supported") unless one is registered.
+#: FLAF's core.engineering_task_plan.actual_end is one.
+SQL_SS_TIMESTAMPOFFSET = -155
+
+
+def decode_datetimeoffset(raw: bytes | None) -> datetime | None:
+    """The driver's fixed layout (year, month, day, hour, minute, second as shorts, fraction in 100 ns units, then
+    the offset's hours and minutes) as a timezone-aware datetime. Microsoft documents this layout for pyodbc."""
+    if raw is None:
+        return None
+    year, month, day, hour, minute, second, frac_100ns, tz_hour, tz_minute = struct.unpack("<6hI2h", raw)
+    return datetime(year, month, day, hour, minute, second, frac_100ns // 10,
+                    tzinfo=timezone(timedelta(hours=tz_hour, minutes=tz_minute)))
 
 
 class DbUnavailable(RuntimeError):
@@ -106,6 +123,7 @@ def connect(cfg: Config | None = None):
     except Exception as exc:  # noqa: BLE001 - every driver error becomes one clean message
         raise DbUnavailable("Cannot connect to the database: " + clean_error(str(exc), db)) from None
     conn.timeout = int(cfg.settings.limits.run_timeout_seconds)
+    conn.add_output_converter(SQL_SS_TIMESTAMPOFFSET, decode_datetimeoffset)
     return conn
 
 

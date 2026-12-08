@@ -192,3 +192,25 @@ def test_a_row_check_that_crashes_is_a_fail(cfg, trend_spec, monkeypatch):
     monkeypatch.setattr(R, "r01_r02", broken)
     checks = run_rows(ctx_for(cfg, trend_spec, trend_runs()))
     assert by_id(checks, "R00")[0]["status"] == "FAIL"
+
+
+# ── bug fixes 2026-12-08 (review) ───────────────────────────────────────────────────────────────────────────────
+
+def test_r09_a_chart_value_that_is_not_a_number_fails(cfg, trend_spec):
+    runs = trend_runs()
+    runs["chart"]["default"]["rows"][0][2] = "two"
+    [r09] = by_id(run_rows(ctx_for(cfg, trend_spec, runs)), "R09")
+    assert r09["status"] == "FAIL" and "not a number" in r09["detail"]
+
+
+def test_r13_an_empty_one_cluster_run_proves_nothing_and_warns(cfg, trend_spec):
+    runs = trend_runs()
+    runs["chart"]["one_cluster"] = res(["Parameter", PLAN, ACTUAL], [["Jan 2026", 0, 0], ["Feb 2026", 0, 0]])
+    [r13] = by_id(run_rows(ctx_for(cfg, trend_spec, runs, clusters=4)), "R13")
+    assert r13["status"] == "WARN" and "no data" in r13["detail"]
+
+
+def test_r05_periods_that_could_not_be_read_are_reported_not_skipped(cfg, trend_spec):
+    checks = run_rows(ctx_for(cfg, trend_spec, trend_runs(), periods={"default": None}))
+    [r05] = by_id(checks, "R05")
+    assert r05["status"] == "WARN" and "not checked" in r05["detail"]

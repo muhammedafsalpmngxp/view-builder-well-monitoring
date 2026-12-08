@@ -13,6 +13,7 @@ from app.cache import context
 from app.config import Config, get_config
 from app.db.connection import run_query
 from app.graph.build import Deps, run_graph
+from app.graph.nodes._common import answer_queries
 from app.llm import Llm
 from app.output import writer
 from app.tracing import Trace
@@ -43,8 +44,17 @@ def build(request: str, *, area: str = "", outputs: list[str] | None = None, no_
           run_id: str = "", cfg: Config | None = None, llm: Any = None,
           run_sql: Callable | None = None, load_cache: Callable | None = None) -> RunResult:
     cfg = cfg or get_config()
-    log.configure(cfg.settings.logging.prompts, cfg.settings.logging.rows)
+    lg = cfg.settings.logging
+    log.configure(lg.prompts, lg.rows)
+    log.configure_file(cfg.path(lg.file) if lg.file else None, lg.file_max_bytes, lg.file_backups,
+                       lg.file_line_chars)
     run_id = run_id or new_run_id(request, area)
+    with log.run_context(run_id):
+        return _build(request, cfg, run_id, area, outputs, no_run, llm, run_sql, load_cache)
+
+
+def _build(request: str, cfg: Config, run_id: str, area: str, outputs: list[str] | None, no_run: bool, llm: Any,
+           run_sql: Callable | None, load_cache: Callable | None) -> RunResult:
     folder = cfg.path(cfg.settings.output.get("dir", "out"), run_id)
     llm = llm or Llm(cfg, out_dir=folder)
     deps = Deps(
@@ -60,7 +70,7 @@ def build(request: str, *, area: str = "", outputs: list[str] | None = None, no_
     Path(folder).mkdir(parents=True, exist_ok=True)
     trace.write(folder)
     best = state.get("best", -1)
-    queries = state["attempts"][best].get("queries", {}) if best >= 0 else {}
+    queries = answer_queries(state["attempts"][best]) if best >= 0 else {}   # refused SQL is never the answer
     return RunResult(run_id=run_id, out_dir=str(folder), verified=bool(state.get("verified")),
                      stop_reason=state.get("stop_reason", ""), error=state.get("error", ""), queries=queries,
                      state=state)

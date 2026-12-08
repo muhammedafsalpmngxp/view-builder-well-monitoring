@@ -81,3 +81,8 @@ verifier_request: |
 reformat_json: |
   Your reply could not be read: {ERROR}
   Reply again with one JSON object and nothing else.
+
+verifier_unclear: |
+  Your verdict is "fix" but no issue is high or medium, so there is nothing the author must change.
+  Reply again with one JSON object: "pass" if the queries are right (low issues may stay), or "fix" with every
+  issue that must be fixed marked high or medium.

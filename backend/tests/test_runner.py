@@ -34,3 +34,14 @@ def test_a_run_that_spends_its_budget_still_writes_the_best_attempt(cfg, flaf, t
     assert not res.verified and res.stop_reason == "budget"
     report = (tmp_path / "out" / res.run_id / "report.md").read_text(encoding="utf-8")
     assert report.startswith("# NOT VERIFIED") and "## Attempt 4" in report
+
+
+def test_sql_the_validator_refused_is_never_written_or_returned_as_the_answer(cfg, flaf, tmp_path):
+    llm = FakeLlm(planner=[c_spec()], sql_author=[unsafe(n) for n in range(1, 5)])
+    res = _build(cfg, flaf, tmp_path, llm, c_db())
+    folder = tmp_path / "out" / res.run_id
+    assert not (folder / "chart.sql").exists() and not (folder / "drilldown.sql").exists()
+    assert res.queries == {}
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    assert meta["files"] == []
+    assert "refused" in (folder / "report.md").read_text(encoding="utf-8").lower()

@@ -37,12 +37,12 @@ def test_missing_required_keys_are_named(cfg, flaf):
 def test_every_rule_breach_is_reported(cfg, flaf):
     raw = _spec(kind="trend", periodMode="daily",
                 measures=[{"name": "A", "aggregate": "median"}, {"name": "A"}, {"name": " "}],
-                tables=["well.well_master", "dbo.users"], values={"lead_days": 60, "speed": 3},
+                tables=["well.well_master", "dbo.users"], values={"lead_days": 60, "speed; DROP": 3},
                 outputs=["chart", "drilldown", "sc_drilldown"])
     spec, errors = check_spec(raw, flaf, cfg.settings)
     assert spec is None
     text = " ".join(errors)
-    for part in ("periodMode", "repeat: A", "needs a name", "aggregate must be", "dbo.users", "speed",
+    for part in ("periodMode", "repeat: A", "needs a name", "aggregate must be", "dbo.users", "speed; DROP",
                  "sc_drilldown"):
         assert part in text, part
     assert "lead_days" not in text
@@ -57,3 +57,11 @@ def test_counted_measures(cfg, flaf):
     spec, _ = check_spec(_spec(measures=[{"name": "N", "aggregate": "count_distinct"},
                                           {"name": "Avg", "aggregate": "avg"}]), flaf, cfg.settings)
     assert spec.counted("n") and not spec.counted("Avg") and not spec.counted("missing")
+def test_a_new_value_the_rules_call_for_is_accepted_but_not_a_dashboard_parameter(cfg, flaf):
+    """The rules let a request add a value (for example @window_days, rules 7.11): only real names, never one of the
+    dashboard parameters, whose defaults the rules fix."""
+    spec, errors = check_spec(_spec(values={"lead_days": 60, "window_days": 30}), flaf, cfg.settings)
+    assert errors == [] and spec.values == {"lead_days": 60, "window_days": 30}
+    for bad in ("start_date", "as_of", "Cluster", "1st", "a-b"):
+        _s, errors = check_spec(_spec(values={bad: 1}), flaf, cfg.settings)
+        assert any(bad in e for e in errors), bad

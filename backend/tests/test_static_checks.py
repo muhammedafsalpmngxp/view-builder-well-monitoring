@@ -215,3 +215,44 @@ def test_a_check_that_crashes_is_a_fail(cfg, flaf, corpus, chart, monkeypatch):
     monkeypatch.setattr(static, "ALL", [s99_broken])
     [only] = run(cfg, flaf, corpus, {"chart": chart})
     assert only["status"] == "FAIL" and "boom" in only["detail"]
+
+
+# ── bug fixes 2026-12-08 (review) ───────────────────────────────────────────────────────────────────────────────
+
+def test_s11_an_invented_filter_value_hidden_in_a_declare(cfg, flaf, corpus, chart):
+    """A text value moved into a DECLARE and then used in a condition is still a filter value: it must be known."""
+    sql = mutate(chart, "DECLARE @lead_days INT  = 90;",
+                 "DECLARE @lead_days INT  = 90;\nDECLARE @ghost NVARCHAR(50) = N'Ghost Cluster';")
+    sql = mutate(sql, "WHERE 1 = 1", "WHERE cl.[cluster_name] = @ghost")
+    checks = run(cfg, flaf, corpus, {"chart": sql})
+    assert status(checks, "S11") == "FAIL" and "Ghost Cluster" in results(checks, "S11")[0]["detail"]
+
+
+def test_s11_the_dashboard_parameter_defaults_are_not_text_values(cfg, flaf, corpus, chart):
+    """@mode = 'monthly' and the other parameter defaults are judged by S01/S02, not by S11."""
+    sql = mutate(chart, "DECLARE @mode       VARCHAR(10)   = 'monthly';", "DECLARE @mode       VARCHAR(10)   = 'mnthly';")
+    assert status(run(cfg, flaf, corpus, {"chart": sql}), "S11") == "PASS"
+
+
+def test_s01_reads_the_mode_parameter_name_from_the_settings(cfg, flaf, corpus, monkeypatch):
+    sql = mutate(good_sql("C-chart.sql"), "SET NOCOUNT ON;", "SET NOCOUNT ON;\nDECLARE @period_mode VARCHAR(10) = 'monthly';")
+    assert status(run(cfg, flaf, corpus, {"chart": sql}, "status", ["Value"], STATUS_C), "S01") == "PASS"
+    monkeypatch.setattr(cfg.settings.periods, "mode_parameter", "period_mode")
+    assert status(run(cfg, flaf, corpus, {"chart": sql}, "status", ["Value"], STATUS_C), "S01") == "FAIL"
+
+
+def test_s06_a_trend_chart_must_read_the_periods_function(cfg, flaf, corpus, chart):
+    sql = mutate(chart, "FROM [AlTasnimBI].[dbo].[fn_GetPeriods](@start_date, @end_date, @mode)",
+                 "FROM (SELECT 1 AS [seq], @start_date AS [period_start], @end_date AS [period_end], N'x' AS [period_label]) f")
+    checks = run(cfg, flaf, corpus, {"chart": sql})
+    assert status(checks, "S06") == "FAIL" and "fn_GetPeriods" in results(checks, "S06")[0]["detail"]
+
+
+
+def test_s04_a_new_value_of_the_spec_is_checked_like_the_rules_values(cfg, flaf, corpus, chart):
+    spec = make_spec(cfg, flaf, "trend", A, ())
+    spec.values = {"window_days": 30}
+    sql = mutate(chart, "DECLARE @lead_days INT  = 90;",
+                 "DECLARE @lead_days INT  = 90;\nDECLARE @window_days INT = 30;\nDECLARE @window_days INT = 31;")
+    checks = run_static({"chart": sql}, spec, flaf, cfg.settings, corpus)
+    assert status(checks, "S04") == "FAIL" and "@window_days" in results(checks, "S04")[0]["detail"]

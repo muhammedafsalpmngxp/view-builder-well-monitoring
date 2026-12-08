@@ -46,6 +46,10 @@ class Area(BaseModel):
     date_columns: list[str] = []
     filter_markers: list[str] = []
     cluster_names: str = ""
+    # optional: the lookup's key column and the 'schema.table.column' of a records table that holds it; the cache
+    # then ranks the clusters by the records that use them and the one-cluster test run takes the first
+    cluster_key: str = ""
+    cluster_used_in: str = ""
 
     @property
     def table_set(self) -> set[str]:

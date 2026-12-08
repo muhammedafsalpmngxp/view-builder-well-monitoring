@@ -20,8 +20,16 @@ with the reasons.
 load_context ─► planner ─► sql_author ─► validator ─► sqlcheck ─► executor ─► rowcheck ─► verifier ─► finalize
    (code)        (LLM)        (LLM)        (code)       (code)       (code)      (code)      (LLM)       (code)
                                 ▲                                                                        │
-                                └──── any FAIL, database error or verifier "fix": up to 4 author calls ──┘
+                                └──── any FAIL, database error or verifier "fix": back to the author ─────┘
 ```
+
+**Two retry budgets** (settings `budget`): failed code checks, a database error and an unreadable reply share
+`max_author_calls` (4: the first attempt plus 3 repairs); the verifier's "fix" has its own `max_verifier_repairs` (2),
+so early check failures can never leave the verifier without a repair. `SVB_MAX_AUTHOR_CALLS` and
+`SVB_MAX_VERIFIER_REPAIRS` in `.env` override them (blank = `settings.yaml`). Every retry message lists the problems, the
+previous queries, and **the last verifier's issues until the verifier judges again** (they are not lost when the next
+attempt fails an earlier check). Sending the same SQL again ends the run, **except after a temporary database error**
+(timeout, deadlock, dropped connection: settings `limits.transient_db_errors`).
 
 | Node | What it does |
 |---|---|
@@ -36,7 +44,8 @@ load_context ─► planner ─► sql_author ─► validator ─► sqlcheck �
 | `finalize` | Picks the best attempt and writes `backend/out/<run-id>/` |
 
 The database connection is opened read-only (`ApplicationIntent=ReadOnly`, `autocommit=False`) and is always rolled
-back and closed.
+back and closed. Columns of SQL Server's `datetimeoffset` type (for example `core.engineering_task_plan.actual_end`),
+which pyodbc cannot read on its own, are decoded to text with their offset.
 
 ---
 
@@ -83,9 +92,13 @@ notepad .env
 | `SVB_DB_SERVER`, `SVB_DB_PORT`, `SVB_DB_NAME` | the SQL Server and database (`AlTasnimBI`) |
 | `SVB_DB_USER`, `SVB_DB_PASSWORD` | the login (read-only recommended) |
 | `SVB_DB_ENCRYPT`, `SVB_DB_TRUST_SERVER_CERTIFICATE` | TLS settings (`yes` / `yes`) |
-| `SVB_LLM_BASE_URL`, `SVB_LLM_API_KEY`, `SVB_LLM_MODEL` | the model endpoint, key and name |
+| `SVB_LLM_BASE_URL`, `SVB_LLM_API_KEY`, `SVB_LLM_MODEL` | the model endpoint, key and name (one model for every agent) |
 | `SVB_LLM_PROVIDER` | `azure` sends the key as an `api-key` header; anything else as a Bearer token |
 | `SVB_LOG_PROMPTS` | `summary` (default) or `full`: whole prompts in the console |
+| `SVB_MAX_AUTHOR_CALLS` | optional: replaces settings `budget.max_author_calls` (whole number, at least 1; blank = settings) |
+| `SVB_MAX_VERIFIER_REPAIRS` | optional: replaces settings `budget.max_verifier_repairs` (whole number, 0 or more; blank = settings) |
+| `SVB_LOG_FILE` | optional: replaces settings `logging.file` (blank = no log file) |
+| `SVB_API_KEY` | optional: when set, every `/api` call needs it as the `X-API-Key` header; the page asks for it once per tab |
 
 `.env` is ignored by git: **never commit it.**
 
@@ -128,6 +141,31 @@ short form `sqlviewbuilder <command>` works too.
 | `ui` | Starts the web page on `127.0.0.1:8090` (same as `python serve.py`) |
 | `doctor` | Checks the settings and the database connection (never prints secret values) |
 
+### Golden evaluation
+
+`backend/eval/golden.jsonl` holds real FLAF requests (trend, status, tile) with what their spec must be. Run them all
+through the real model and database after any prompt, rules or settings change:
+
+```powershell
+& $py -m eval.run_eval                                   # all requests
+& $py -m eval.run_eval --only status-of-wells,issued-monthly
+& $py -m eval.run_eval --no-run                          # the model only, no database
+```
+
+An item passes when its run is VERIFIED and the planner's spec matches (kind, period mode, categories). The readout
+goes to `backend/out/eval-<time>/summary.md` and `results.json`. Exit code 0 = all passed.
+
+### Service endpoints
+
+| Endpoint | What it gives |
+|---|---|
+| `GET /api/health` | Always `{"status": "ok"}` while the server runs, and whether an API key is needed |
+| `GET /api/ready` | 200 when prompts, rules, model and database settings are in place and the database answers `SELECT 1`; 503 with the failing checks otherwise |
+| `GET /api/info` | Subjects, budgets, limits (never a secret or a model name) |
+
+With `SVB_API_KEY` set, `/api/info`, `/api/areas` and `/api/runs…` need the key; the page, health and ready stay open.
+Other sites can call the API from a browser only when settings `ui.cors_origins` lists them.
+
 ### The web page
 
 1. Type the chart request, for example *FLAF status of the wells*.
@@ -149,6 +187,9 @@ short form `sqlviewbuilder <command>` works too.
 | `report.md` | For people: assumptions, every attempt's problems, result previews per filter set |
 | `trace.jsonl` | One line per node, route and LLM call (summaries only) |
 | `llm/NN-<agent>.md` | Every full prompt and reply (the key is never written) |
+
+Every event of every run also goes to **`backend/logs/sqlviewbuilder.log`**, one line each with the run id
+(rotating at 5 MB, 5 old files kept; settings `logging.file*`).
 
 ---
 
@@ -187,8 +228,9 @@ backend/
     cache/                         the structure and values cache
     db/connection.py               read-only SQL Server access
     output/                        reply parsing, out/<run-id>/ writer
-  tests/               301 tests; fixtures/sql_good (must pass) and fixtures/sql_attack (91 scripts that must be refused)
-  cache/, out/         made at run time (ignored by git)
+  eval/                golden.jsonl (real FLAF requests) and run_eval.py (python -m eval.run_eval)
+  tests/               350 tests; fixtures/sql_good (must pass) and fixtures/sql_attack (91 scripts that must be refused)
+  cache/, out/, logs/  made at run time (ignored by git)
 frontend/
   index.html           the web page (served by the backend; its folder is settings ui.frontend_dir)
 docs/
@@ -223,3 +265,5 @@ with `$env:SVB_LIVE_TESTS = "1"`.
 | `The request names no subject` | Use a subject keyword (e.g. *FLAF*) or `--area flaf` |
 | A model rejects `temperature` / `reasoning_effort` | Nothing to do: the client drops it and retries automatically |
 | NOT VERIFIED | Read `backend/out/<run-id>/report.md`; fix prompts or rules first, code last |
+| `/api/...` answers 401 | `SVB_API_KEY` is set: send it as `X-API-Key` (the page asks for it) |
+| `ODBC SQL type -155 is not yet supported` | Fixed: the connection decodes `datetimeoffset`. Update to this version |

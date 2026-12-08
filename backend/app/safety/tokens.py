@@ -50,8 +50,8 @@ def tokenize(sql: str) -> list[Token]:
             i += 1
             continue
         if sql.startswith("--", i):
-            end = sql.find("\n", i)
-            i = n if end < 0 else end + 1
+            ends = [e for e in (sql.find("\n", i), sql.find("\r", i)) if e >= 0]   # CR alone ends it too
+            i = min(ends) + 1 if ends else n
             continue
         if sql.startswith("/*", i):                       # T-SQL block comments nest
             level, j = 1, i + 2

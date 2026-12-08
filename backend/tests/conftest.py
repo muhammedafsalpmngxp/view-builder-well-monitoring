@@ -18,7 +18,7 @@ from app.db.connection import QueryResult
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
-SECRET_VARS = ("SVB_DB_SERVER", "SVB_DB_USER", "SVB_DB_PASSWORD", "SVB_LLM_API_KEY")
+SECRET_VARS = ("SVB_DB_SERVER", "SVB_DB_USER", "SVB_DB_PASSWORD", "SVB_LLM_API_KEY", "SVB_API_KEY")
 
 
 def reset_caches() -> None:
@@ -42,6 +42,9 @@ def _isolated(request, monkeypatch):
     if "live" not in request.keywords:
         for name in SECRET_VARS:
             monkeypatch.setenv(name, "")
+    monkeypatch.setenv("SVB_LOG_FILE", "")           # no test writes the real logs/ file
+    for name in ("SVB_MAX_AUTHOR_CALLS", "SVB_MAX_VERIFIER_REPAIRS"):
+        monkeypatch.setenv(name, "")                  # budgets come from settings.yaml unless a test sets them
     reset_caches()
     yield
     reset_caches()

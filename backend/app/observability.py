@@ -3,13 +3,20 @@ preview), and as events for the web page and trace.jsonl.
 
 Never logged: the .env values. Prompts are shown in full only with logging.prompts = full (SVB_LOG_PROMPTS=full);
 the default shows their size and first lines.
+
+Every event also goes to a rotating log file (settings logging.file), one line each:
+``<time> run=<run id> <kind> <JSON of the event's fields>``, cut to logging.file_line_chars.
 """
 from __future__ import annotations
 
 import contextlib
 import json
+import logging
+import threading
 import time
 from contextvars import ContextVar
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from rich import box
@@ -26,6 +33,13 @@ Sink = Callable[[dict[str, Any]], None]
 _sinks: ContextVar[tuple[Sink, ...]] = ContextVar("svb_log_sinks", default=())
 _prompts: ContextVar[str] = ContextVar("svb_log_prompts", default="summary")
 _rows: ContextVar[int] = ContextVar("svb_log_rows", default=8)
+_run: ContextVar[str] = ContextVar("svb_log_run", default="-")
+
+_file_logger = logging.getLogger("sqlviewbuilder.events")
+_file_logger.propagate = False
+_file_logger.setLevel(logging.INFO)
+_file_lock = threading.Lock()
+_file_state: dict[str, Any] = {"path": None, "line_chars": 4000}
 
 _STATUS_STYLE = {"PASS": "green", "WARN": "yellow", "FAIL": "bold red", "SKIP": "dim"}
 EVENT_TEXT_LIMIT = 20000
@@ -46,8 +60,53 @@ def configure(prompts: str = "summary", rows: int = 8) -> None:
     _rows.set(int(rows))
 
 
+@contextlib.contextmanager
+def run_context(run_id: str) -> Iterator[None]:
+    """Tags every log-file line of this context (thread) with the run id."""
+    token = _run.set(run_id or "-")
+    try:
+        yield
+    finally:
+        _run.reset(token)
+
+
+def configure_file(path: Path | str | None, max_bytes: int = 5_000_000, backups: int = 5,
+                   line_chars: int = 4000) -> None:
+    """Sends every event to a rotating file from now on; ``None`` (or blank) stops. Calling it again with the same
+    path keeps the open file, so each run can call it."""
+    target = Path(path).resolve() if path else None
+    with _file_lock:
+        _file_state["line_chars"] = int(line_chars)
+        if target == _file_state["path"]:
+            return
+        for handler in list(_file_logger.handlers):
+            _file_logger.removeHandler(handler)
+            handler.close()
+        _file_state["path"] = target
+        if target is None:
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(target, maxBytes=int(max_bytes), backupCount=int(backups), encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+        _file_logger.addHandler(handler)
+
+
+def _to_file(kind: str, data: dict[str, Any]) -> None:
+    if _file_state["path"] is None:
+        return
+    limit = _file_state["line_chars"]
+    line = f"run={_run.get()} {kind} " + json.dumps(data, ensure_ascii=False, default=str)
+    if len(line) > limit:
+        line = line[:limit] + "…"
+    try:
+        _file_logger.info(line)
+    except Exception:  # noqa: BLE001 - a full disk must not stop the run
+        pass
+
+
 def emit(kind: str, **data: Any) -> None:
     event = {"t": round(time.time(), 3), "kind": kind, **data}
+    _to_file(kind, data)
     for fn in _sinks.get():
         try:
             fn(event)

@@ -1,6 +1,7 @@
 """R01-R15: checks on the real results, per test filter set (design 8.7). FAIL goes back to the author."""
 from __future__ import annotations
 
+import math
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
@@ -119,6 +120,9 @@ def r03_r06_chart(ctx: RowCtx) -> list[dict]:
                 okp = labels == want
                 out.append(check("R05", "chart", PASS if okp else FAIL, "every period of the range, in order",
                                  "" if okp else _diff_labels(labels, want), run))
+            elif ok:
+                out.append(check("R05", "chart", WARN, "every period of the range, in order",
+                                 "not checked: the periods function's labels could not be read for this run", run))
         else:
             ok = len(rows) == 1
             out.append(check("R03", "chart", PASS if ok else FAIL, "a tile is one row",
@@ -197,7 +201,9 @@ def _r09(ctx: RowCtx, res: Result, values: dict[tuple[str, str], float], pi: int
         if not ctx.spec.counted(measure):
             continue
         have = counts.get((period, name), 0)
-        if abs(have - value) > 1e-9:
+        if math.isnan(value):
+            wrong.append(f"{(period + ' / ') if period else ''}{name}: the chart value is not a number")
+        elif abs(have - value) > 1e-9:
             wrong.append(f"{(period + ' / ') if period else ''}{name}: chart {value:g}, drilldown {have} rows")
     return [check("R09", "drilldown", FAIL if wrong else PASS, "drilldown rows equal the chart value",
                   ("; ".join(wrong[:8]) + (f"; and {len(wrong) - 8} more" if len(wrong) > 8 else "")) if wrong
@@ -257,9 +263,17 @@ def r13_r14_sanity(ctx: RowCtx) -> list[dict]:
         one_v = chart_values(one, ctx)
         above = [f"{(p + ' / ') if p else ''}{s}: {v:g} > {base_v.get((p, s), 0):g}" for (p, s), v in one_v.items()
                  if is_counted(s) and v > base_v.get((p, s), 0) + 1e-9]
+        keys = [k for k in base_v if is_counted(k[1])]
+        base_has_data = any(base_v[k] for k in keys)
+        one_empty = all(not one_v.get(k, 0) for k in keys)
         if above:
             out.append(check("R13", "chart", WARN, "a one-cluster run is never above the unfiltered run",
                              "; ".join(above[:6]), "one_cluster"))
+        elif base_has_data and one_empty:
+            out.append(check("R13", "chart", WARN, "the cluster filter keeps the cluster's records",
+                             f"the one-cluster run has no data although the unfiltered run has: either the filter "
+                             f"removes every record, or the test cluster has none (the filter was not proven)",
+                             "one_cluster"))
         else:
             keys = [k for k in base_v if is_counted(k[1])]
             same = keys and all(abs(one_v.get(k, 0) - base_v[k]) < 1e-9 for k in keys) and any(base_v[k] for k in keys)

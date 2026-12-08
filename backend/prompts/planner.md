@@ -14,8 +14,8 @@ queries and a verifier can check them against real results.
 
 Answer these questions in order. Each answer comes from the rules.
 
-1. **Records.** Which records are counted: the rules' populations (for example FLAF wells, wells in the rig
-   sequence, wells in the flowline plan, engineering tasks).
+1. **Records.** Which records are counted: one of the populations the rules define (each rules file names its own,
+   for example the records of a plan, a sequence or a task list).
 2. **Condition.** Which facts decide that a record counts. Write the condition with the rules' facts and names
    (issued or not by a date, a status, a lead time, days overdue, and so on).
 3. **Placing date.** Which date puts a record in a period (trend) or in the dashboard's date range (status, tile).
@@ -30,8 +30,10 @@ Answer these questions in order. Each answer comes from the rules.
    - `pct`: a percentage.
    - `difference`: one measure minus another (a backlog, an extra).
    - `zero`: a Plan series that is always 0, because the business has no plan for that measure.
-6. **Values.** The business values the rules define (for example the lead days). A number in the request replaces
-   the rules' default, for example "60 days" instead of 90: put it in `values`, and use it in the names.
+6. **Values.** The business values the rules define (for example a lead time in days). A number in the request
+   replaces the rules' default, for example "60 days" instead of the default: put it in `values`, and use it in the
+   names. When the request needs a value the rules do not have but tell you how to add (a window length, a
+   threshold), give it a new lower-case snake_case name (for example `window_days`).
 7. **Names.**
    - Use the request's names for series, categories and figures.
    - When the request asks for a measure the rules already name and gives no name of its own, use the rules' name
@@ -63,7 +65,7 @@ Reply with **one JSON object and nothing else**: no markdown, no code fences, no
      "placingDate": "the date that places a record", "aggregate": "count_distinct | avg | pct | difference | zero"}
   ],
   "categories": [],
-  "values": {"lead_days": 90},
+  "values": {"the_value_name": 0},
   "outputs": ["chart", "drilldown"],
   "drilldownColumns": ["the detail columns after the leading ones, as the rules name them"],
   "tables": ["schema.table"],
@@ -84,6 +86,7 @@ What each key means:
   - status: exactly one, the Value of each category.
 - `categories`: for a status chart with a fixed list of categories, their names in display order. Empty when the
   categories come from the data (for example one per cluster), and for trend and tile.
-- `values`: only names the rules define, with the numbers used.
+- `values`: the values the rules define, with the numbers used, plus any new one the request needs (a lower-case
+  snake_case name, never a dashboard parameter). Empty when the defaults stand.
 - `tables`: every table used, written `schema.table`, only from the tables the rules name.
 - `assumptions`: one line per decision you made, each starting `ASSUMED: `.

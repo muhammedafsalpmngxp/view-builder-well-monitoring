@@ -69,7 +69,7 @@ def s01_parameters(queries: dict[str, str], ctx: Ctx) -> list[dict]:
             if params.declare_count(sql, name) != 1:
                 problems.append(f"@{name} is declared {params.declare_count(sql, name)} times")
         if ctx.spec.kind != "trend":
-            mode = "mode"
+            mode = ctx.settings.periods.mode_parameter
             if params.declare_count(sql, mode):
                 problems.append(f"a {ctx.spec.kind} query has no @{mode}")
             if ctx.fn.lower() in code_text(sql).lower():
@@ -111,7 +111,7 @@ def s04_values(queries: dict[str, str], ctx: Ctx) -> list[dict]:
     for q, sql in queries.items():
         code = code_text(sql)
         problems = []
-        for v in ctx.area.values:
+        for v in dict.fromkeys([*ctx.area.values, *ctx.spec.values]):     # the rules' values and the spec's new ones
             uses = [m.start() for m in re.finditer(rf"@{re.escape(v)}\b", code, re.I)]
             if not uses:
                 continue
@@ -144,6 +144,10 @@ def s06_maxrecursion(queries: dict[str, str], ctx: Ctx) -> list[dict]:
     for q, sql in queries.items():
         code = code_text(sql)
         if ctx.fn.lower() not in code.lower():
+            if q == "chart" and ctx.spec.kind == "trend":
+                out.append(check("S06", q, FAIL, f"a trend reads its periods from {ctx.fn}",
+                                 f"a trend chart's periods come from {ctx.settings.periods.function} "
+                                 f"(the Periods CTE of the rules), so every period of the range is shown"))
             continue
         ok = bool(_MAXREC.search(code))
         out.append(check("S06", q, PASS if ok else FAIL, "OPTION (MAXRECURSION 0)",
@@ -304,24 +308,35 @@ def known(value: str, corpus: str) -> bool:
     return re.search(r"(?<![a-z0-9_])" + re.escape(v) + r"(?![a-z0-9_])", corpus) is not None
 
 
+def _declared_names(tree: exp.Declare) -> set[str]:
+    """The lower-case variable names a DECLARE statement declares (without @)."""
+    names = set()
+    for item in tree.expressions:
+        targets = item.this if isinstance(item.this, list) else [item.this]
+        names |= {str(t.name).lstrip("@").lower() for t in targets if t is not None}
+    return names
+
+
 def s11_known_values(queries: dict[str, str], ctx: Ctx) -> list[dict]:
     labels = {m.name for m in ctx.spec.measures} | set(ctx.spec.categories)
     labels |= set(ctx.settings.company_types)
+    dashboard = {n.lower() for n in ctx.area.params_for("trend", sc=True)} | {"as_of"}
     out = []
     for q, sql in queries.items():
         parsed = ast_check.parse(sql)
         unknown = []
         for tree in parsed.statements:
-            if isinstance(tree, exp.Declare):
-                continue                                   # parameter defaults: S01/S02 judge them
+            if isinstance(tree, exp.Declare) and _declared_names(tree) <= dashboard:
+                continue                                   # parameter defaults and @as_of: S01-S03 judge them
+            in_declare = isinstance(tree, exp.Declare)
             for node in tree.find_all(exp.Literal, exp.National):
                 value = _string_value(node)
                 if value is None or len(value.strip()) < 2:
                     continue
                 if _NUMERIC.match(value.strip()) or _DATEISH.match(value.strip()):
                     continue
-                if _is_label(node) and value in labels:
-                    continue
+                if not in_declare and _is_label(node) and value in labels:
+                    continue                               # a value in any other DECLARE is a filter value
                 if known(value, ctx.corpus):
                     continue
                 unknown.append(value)

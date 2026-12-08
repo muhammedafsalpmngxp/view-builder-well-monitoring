@@ -5,13 +5,17 @@ llm:
   retries: 2
   temperature: 0              # dropped automatically for a model that refuses it
   max_output_tokens: 0        # 0 = the model's own limit
-  agents:                     # json: ask for a JSON object; reasoning_effort: blank = not sent
+  # Every agent uses the one model in .env (SVB_LLM_MODEL).
+  # json: ask for a JSON object; reasoning_effort: blank = not sent
+  agents:
     planner:    {json: true,  reasoning_effort: medium}
     sql_author: {json: false, reasoning_effort: high}
     verifier:   {json: true,  reasoning_effort: high}
 
-budget:
-  max_author_calls: 4         # the first attempt plus 3 repairs, for any reason
+budget:                       # SVB_MAX_AUTHOR_CALLS / SVB_MAX_VERIFIER_REPAIRS in .env override the first two
+  max_author_calls: 4         # the first attempt plus repairs after a code check failed (validator, sqlcheck, a
+  #                             database error, rowcheck) or the reply could not be read
+  max_verifier_repairs: 2     # more author calls, only for the verifier's "fix": failed code checks cannot use them up
   planner_retries: 1
   verifier_reformat: 1
 
@@ -23,6 +27,11 @@ limits:
   run_max_rows: 50000
   slow_seconds: 60
   amount_tolerance: 0.001
+  # Database errors that say nothing about the SQL itself (timeout, deadlock, a dropped connection), matched
+  # without case. After one of these the author may send the same SQL again; after any other error a repeat ends
+  # the run.
+  transient_db_errors: ["timeout expired", "HYT00", "HYT01", "deadlock", "40001", "08S01",
+                        "communication link failure", "connection is busy", "TCP Provider"]
 
 review:                       # rows shown to the verifier per test run
   chart_rows: 40
@@ -60,7 +69,8 @@ columns:
 company_types: [Subcontractor, ATNM]
 
 # Each query runs under these filter sets. "set" replaces parameter defaults with SQL expressions.
-# {CLUSTER} becomes the first cluster name in the cache.
+# {CLUSTER} becomes the cluster the most records use (the area's cluster_key / cluster_used_in, ranked when the
+# cache is built), else the most frequent cached cluster name.
 test_runs:
   - name: default
     for: [trend, status, tile]
@@ -81,8 +91,16 @@ output:
 logging:
   prompts: summary            # summary | full (SVB_LOG_PROMPTS overrides)
   rows: 8                     # result rows printed per run
+  # Every event of every run (nodes, routes, LLM calls, checks, rows), one line each with the run id. Relative to
+  # backend/. Blank = no file (SVB_LOG_FILE overrides). The file rotates at file_max_bytes, keeping file_backups.
+  file: logs/sqlviewbuilder.log
+  file_max_bytes: 5000000
+  file_backups: 5
+  file_line_chars: 4000       # a longer line (a whole prompt, many rows) is cut
 
 ui:
   host: 127.0.0.1
   port: 8090
   frontend_dir: ../frontend   # the page the server serves, relative to backend/
+  cors_origins: []            # other sites allowed to call the API from a browser, e.g. ["http://dash.local"]
+  max_parallel_runs: 2        # runs at the same time; a further run is refused (429) until one ends

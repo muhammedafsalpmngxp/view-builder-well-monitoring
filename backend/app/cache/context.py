@@ -87,7 +87,7 @@ def ensure(cfg: Config, area: Area, run: RunSql | None = None, force: bool = Fal
             log.warn(f"cache: structure check skipped ({exc})")
     if rebuild:
         log.info(f"cache: building ({reason})")
-        builder.build(area.tables, area.table_functions, area.date_columns, folder)
+        builder.build(area.tables, area.table_functions, area.date_columns, folder, cluster=area)
     else:
         log.info(f"cache: {folder.name} is current")
     return load(folder)
@@ -188,6 +188,22 @@ def first_value(cache: CacheData, column_path: str) -> str:
     p = cache.profiles.get(f"{schema}.{table}", {}).get(column, {})
     vals = sorted(str(v).strip() for v, _n in p.get("values", []) if str(v).strip())
     return vals[0] if vals else ""
+
+
+def test_cluster(cache: CacheData, area: Area) -> str:
+    """The cluster for the one-cluster test run: the one the most records use (the cache's ranking, built from the
+    area's cluster_key and cluster_used_in), else the most frequent cached name, then the first by name (case
+    ignored). '' when the cache has none."""
+    for name, n in cache.meta.get("cluster_ranked") or []:
+        if str(name).strip() and int(n or 0) > 0:
+            return str(name).strip()
+    path = area.cluster_names
+    if not path or path.count(".") < 2:
+        return ""
+    schema, table, column = path.lower().split(".", 2)
+    p = cache.profiles.get(f"{schema}.{table}", {}).get(column, {})
+    vals = [(str(v).strip(), int(n or 0)) for v, n in p.get("values", []) if str(v).strip()]
+    return min(vals, key=lambda x: (-x[1], x[0].casefold(), x[0]))[0] if vals else ""
 
 
 def distinct_count(cache: CacheData, column_path: str) -> int:

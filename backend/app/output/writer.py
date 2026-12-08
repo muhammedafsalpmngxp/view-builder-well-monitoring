@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from app.checks.model import counts, line
-from app.graph.nodes._common import all_checks, ordered
+from app.graph.nodes._common import all_checks, answer_queries, ordered, refused
 
 FILES = {"chart": "chart.sql", "drilldown": "drilldown.sql", "sc_drilldown": "sc_drilldown.sql"}
 
@@ -28,7 +28,7 @@ def meta(state: dict) -> dict[str, Any]:
             "best_attempt": chosen.get("n"), "author_calls": state.get("author_calls", 0),
             "checks": all_checks(chosen), "review": chosen.get("review", {}),
             "attempts": [_attempt_summary(a) for a in attempts], "usage": state.get("usage", {}),
-            "files": [FILES[q] for q in ordered(chosen.get("queries", {}))]}
+            "files": [FILES[q] for q in ordered(answer_queries(chosen))]}
 
 
 def _preview(res: dict, limit: int) -> str:
@@ -53,6 +53,8 @@ def report(state: dict, rows: int = 10) -> str:
              f"- best attempt: {m['best_attempt'] or '-'} of {len(attempts)} · author calls: {m['author_calls']}"]
     if m["error"]:
         lines.append(f"- error: {m['error']}")
+    if chosen.get("queries") and refused(chosen):
+        lines.append("- the validator refused the SQL of every attempt that could be read: no SQL files were written")
     spec = m["spec"] or {}
     if spec:
         lines += ["", "## Spec", "", f"- kind: {spec.get('kind')} · period mode: {spec.get('periodMode') or '-'}",
@@ -89,7 +91,7 @@ def write(state: dict, folder: str | Path, rows: int = 10) -> str:
     folder.mkdir(parents=True, exist_ok=True)
     attempts = state.get("attempts", [])
     chosen = attempts[state["best"]] if state.get("best", -1) >= 0 else {}
-    for q, sql in chosen.get("queries", {}).items():
+    for q, sql in answer_queries(chosen).items():           # SQL the validator refused is never written
         (folder / FILES[q]).write_text(sql.strip() + "\n", encoding="utf-8")
     (folder / "meta.json").write_text(json.dumps(meta(state), indent=2, ensure_ascii=False, default=str),
                                       encoding="utf-8")

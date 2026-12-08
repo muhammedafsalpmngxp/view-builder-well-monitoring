@@ -65,3 +65,8 @@ def test_case_end_and_else_do_not_split_a_statement():
 
 def test_a_drop_after_a_query_without_semicolon_is_its_own_statement():
     assert _heads("SELECT 1 AS a DROP TABLE x") == ["SELECT", "DROP"]
+
+
+def test_a_line_comment_also_ends_at_a_bare_carriage_return():
+    """SQL Server ends a -- comment at CR or LF; the gate must not read the next line as comment."""
+    assert ("word", "DROP") in _kinds("SELECT 1 -- note\rDROP TABLE x")

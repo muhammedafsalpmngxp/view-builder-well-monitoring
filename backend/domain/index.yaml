@@ -58,6 +58,15 @@ areas:
               -- Issued Delayed: issued with less than @lead_days lead time, not after rig-on; placed by Scheduled Rig On
             replace: |-
               -- Delayed: issued with less than @lead_days lead time, after rig-on included; placed by Scheduled Rig On
+          # this platform's known-values check reads the rules, the request and the cached data (2026-12-08)
+          - find: |-
+              - The platform rejects a text value in the SQL that does not appear in a published chart, in the request or in the
+                data.
+            replace: |-
+              - The platform rejects a text value in the SQL that does not appear in these rules, in the request or in the
+                data.
+          - find: "- The status names of §5.2 are business terms published charts do not write."
+            replace: "- The status names of §5.2 are business terms the data does not hold."
           - find: |-
               WHERE [lead_time_days] >= 0
                     AND [lead_time_days] <  @lead_days
@@ -106,3 +115,7 @@ areas:
     filter_markers: ["STRING_SPLIT(@cluster", "STRING_SPLIT(@plant"]
     # the lookup table and column that hold cluster names (for the one-cluster test run)
     cluster_names: ref.cluster.cluster_name
+    # the lookup's key and the records column that holds it: the cache ranks the clusters by the records that use
+    # them, so the one-cluster test run takes a cluster with data (not just the first name)
+    cluster_key: cluster_code
+    cluster_used_in: well.well_master.cluster_code

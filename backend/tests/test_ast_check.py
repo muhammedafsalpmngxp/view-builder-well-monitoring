@@ -59,3 +59,19 @@ def test_a_comment_after_the_last_statement_is_only_a_comment(cfg, flaf):
     sql = good_sql("C-chart.sql") + "\n-- written by the author"
     assert ast_check.ast_problems(sql, cfg.allowlist, tables) == []
     assert ast_check.ast_problems(sql + "\nDROP TABLE x;", cfg.allowlist, tables) != []
+
+
+def test_more_ordinary_built_ins_pass_for_charts_beyond_the_samples(cfg, flaf):
+    """Bug fix 2026-12-08: the list came only from the 17 sample queries; other charts need a few more read-only
+    built-ins (date parts, string lists, window values, the sign of a gap)."""
+    from app.safety import validate
+    sql = ("SET NOCOUNT ON;\n"
+           "SELECT DATEPART(month, w.[ex_rig_on_date]) AS [m], STRING_AGG(w.[well_id], N', ') AS [ids],\n"
+           "       CONCAT_WS(N' - ', w.[well_id], w.[cluster_code]) AS [label], SIGN(COUNT_BIG(1)) AS [s],\n"
+           "       PATINDEX(N'%[0-9]%', w.[well_id]) AS [p], LTRIM(RTRIM(w.[well_id])) AS [t],\n"
+           "       FIRST_VALUE(w.[well_id]) OVER (ORDER BY w.[well_id]) AS [f],\n"
+           "       LAST_VALUE(w.[well_id]) OVER (ORDER BY w.[well_id]) AS [l], NTILE(4) OVER (ORDER BY w.[well_id]) AS [q]\n"
+           "FROM [AlTasnimBI].[well].[well_master] w\n"
+           "GROUP BY w.[ex_rig_on_date], w.[well_id], w.[cluster_code];")
+    assert ast_check.ast_problems(sql, cfg.allowlist, flaf.table_set) == []
+    assert validate(sql, cfg.allowlist, cfg.settings.limits, flaf.table_set)[0] == []

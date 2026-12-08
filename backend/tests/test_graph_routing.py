@@ -178,7 +178,8 @@ def test_a_validator_fail_goes_back_without_touching_the_database(cfg, flaf, eve
     assert state["verified"] is True and state["author_calls"] == 2 and len(state["attempts"]) == 2
     assert not any("secret_1" in sql for sql in db.sent)
     retry = llm.calls[2][2]                                           # the second author call
-    assert "ATTEMPT 2 OF 4" in retry and "secret_1" in retry and "[V02] chart" in retry
+    total = cfg.settings.budget.max_author_calls + cfg.settings.budget.max_verifier_repairs
+    assert f"ATTEMPT 2 OF {total}" in retry and "secret_1" in retry and "[V02] chart" in retry
     assert state["best"] == 1
 
 
@@ -249,16 +250,6 @@ def test_a_pass_with_a_medium_issue_is_a_fix(cfg, flaf):
     assert state["author_calls"] == 2 and state["verified"] is True
 
 
-def test_an_unreadable_verifier_gets_one_reformat_then_counts_as_fix(cfg, flaf):
-    llm = FakeLlm(planner=[c_spec()], sql_author=[GOOD, reply(C_CHART + "\n-- v2", C_DRILL)],
-                  verifier=["hmm", "still not json", PASS])
-    state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
-    assert llm.calls[3][3][0] == ("assistant", "hmm")
-    first = state["attempts"][0]["review"]
-    assert first["verdict"] == "fix" and first["issues"][0]["severity"] == "high"
-    assert state["verified"] is True and state["best"] == 1
-
-
 def test_a_reply_that_cannot_be_parsed_is_an_attempt_and_gets_a_reformat(cfg, flaf):
     llm = FakeLlm(planner=[c_spec()], sql_author=["Sure! Here is the SQL you asked for.", GOOD], verifier=[PASS])
     state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
@@ -282,6 +273,98 @@ def test_repeated_sql_ends_the_loop(cfg, flaf, events):
     state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
     assert state["stop_reason"] == "repeated" and state["author_calls"] == 2 and len(state["attempts"]) == 1
     assert routes(events)[-1] == ("sql_author", "finalize")
+
+
+# ── two budgets: check failures cannot use up the verifier's repairs ──────────────────────────────────────────────
+
+FIX_AS_OF = json.dumps({"verdict": "fix", "issues": [{"severity": "high", "query": "chart", "rule": "8.2",
+                                                      "text": "Overdue must use @as_of"}]})
+
+
+def version(n):
+    """The good queries with a marker, so each attempt's SQL differs."""
+    return reply(C_CHART + f"\n-- v{n}", C_DRILL)
+
+
+def test_check_failures_cannot_use_up_the_verifiers_repairs(cfg, flaf, events):
+    b = cfg.settings.budget
+    refused = [unsafe(n) for n in range(1, b.max_author_calls)]          # every check-failure repair used
+    llm = FakeLlm(planner=[c_spec()], sql_author=[*refused, GOOD, version(2)], verifier=[FIX_AS_OF, PASS])
+    state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
+    assert state["verified"] is True and state["stop_reason"] == "verified"
+    assert state["author_calls"] == b.max_author_calls + 1 and state["verifier_repairs"] == 1
+    assert ("verifier", "sql_author") in routes(events)
+
+
+def test_the_verifier_repairs_have_their_own_limit(cfg, flaf, events):
+    b = cfg.settings.budget
+    versions = [version(n) for n in range(1, b.max_verifier_repairs + 3)]
+    llm = FakeLlm(planner=[c_spec()], sql_author=versions, verifier=[FIX_AS_OF] * (b.max_verifier_repairs + 1))
+    state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
+    assert state["stop_reason"] == "budget" and state["verified"] is False
+    assert state["author_calls"] == 1 + b.max_verifier_repairs
+    assert routes(events)[-1] == ("verifier", "finalize")
+
+
+def test_the_verifiers_issues_stay_in_the_retry_until_the_verifier_judges_again(cfg, flaf):
+    llm = FakeLlm(planner=[c_spec()], sql_author=[GOOD, unsafe(1), version(3)], verifier=[FIX_AS_OF, PASS])
+    state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
+    after_fix, after_refusal = llm.calls[3][2], llm.calls[4][2]           # author calls 2 and 3
+    assert "Overdue must use @as_of" in after_fix
+    assert "[V02] chart" in after_refusal                                  # the new problem ...
+    assert "Overdue must use @as_of" in after_refusal                      # ... and the verifier's, still open
+    assert "still open from attempt 1" in after_refusal
+    assert state["verified"] is True and state["open_issues"] == []
+
+
+def test_a_verifier_pass_closes_the_open_issues(cfg, flaf):
+    llm = FakeLlm(planner=[c_spec()], sql_author=[GOOD, version(2)], verifier=[FIX_AS_OF, PASS])
+    state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
+    assert state["open_issues"] == [] and state["verified"] is True
+
+
+# ── the same SQL again: only after a temporary database error ─────────────────────────────────────────────────────
+
+def flaky_db(error):
+    """The C database whose first chart run fails with ``error``; every later run answers normally."""
+    inner, failed = c_db(), []
+
+    def db(sql, max_rows=100000):
+        if not failed and "AS [Category]" in sql:
+            failed.append(sql)
+            inner.sent.append(sql)
+            return QueryResult(error=error)
+        return inner(sql, max_rows)
+
+    db.sent = inner.sent
+    return db
+
+
+def test_the_same_sql_may_run_again_after_a_timeout(cfg, flaf, events):
+    llm = FakeLlm(planner=[c_spec()], sql_author=[GOOD, GOOD], verifier=[PASS])
+    state = run_graph(deps(cfg, flaf, llm, flaky_db("HYT00 Query timeout expired")), REQUEST)
+    assert state["stop_reason"] == "verified" and state["verified"] is True
+    assert state["author_calls"] == 2 and len(state["attempts"]) == 2
+    assert ("executor", "sql_author") in routes(events)
+
+
+def test_the_same_sql_may_run_again_after_a_deadlock(cfg, flaf):
+    error = "Transaction (Process ID 61) was deadlocked on lock resources with another process (1205)"
+    llm = FakeLlm(planner=[c_spec()], sql_author=[GOOD, GOOD], verifier=[PASS])
+    state = run_graph(deps(cfg, flaf, llm, flaky_db(error)), REQUEST)
+    assert state["verified"] is True and state["author_calls"] == 2
+
+
+def test_the_same_sql_after_a_real_sql_error_still_ends_the_loop(cfg, flaf):
+    llm = FakeLlm(planner=[c_spec()], sql_author=[GOOD, GOOD])
+    state = run_graph(deps(cfg, flaf, llm, flaky_db("Invalid column name 'x'.")), REQUEST)
+    assert state["stop_reason"] == "repeated" and state["verified"] is False
+
+
+def test_the_same_sql_after_a_verifier_fix_still_ends_the_loop(cfg, flaf):
+    llm = FakeLlm(planner=[c_spec()], sql_author=[GOOD, GOOD], verifier=[FIX_AS_OF])
+    state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
+    assert state["stop_reason"] == "repeated" and state["author_calls"] == 2
 
 
 def test_no_run_stops_after_the_static_checks(cfg, flaf, events):
@@ -335,7 +418,7 @@ def test_a_trend_reads_its_period_labels_from_the_periods_function(cfg, flaf):
 # ── the best attempt ─────────────────────────────────────────────────────────────────────────────────────────────
 
 def _attempt(fails=0, verdict="", high=0, refused=False, queries=True):
-    checks = [{"id": "X", "status": "FAIL"}] * fails
+    checks = [{"id": f"X{i}", "status": "FAIL"} for i in range(fails)]
     return {"queries": {"chart": "SELECT 1"} if queries else {},
             "validation": [{"id": "V01", "status": "FAIL" if refused else "PASS"}],
             "static_checks": [], "row_checks": checks,
@@ -356,3 +439,51 @@ def test_sql_the_validator_refused_is_never_preferred_to_sql_it_accepted():
 def test_an_attempt_without_queries_is_never_the_best():
     assert pick_best([_attempt(fails=5), _attempt(queries=False)]) == 0
     assert pick_best([]) == -1
+
+
+# ── bug fixes 2026-12-08 (review) ───────────────────────────────────────────────────────────────────────────────
+
+LOW_FIX = json.dumps({"verdict": "fix", "issues": [{"severity": "low", "query": "chart", "rule": "",
+                                                    "text": "a name could be shorter"}]})
+
+
+def test_a_reformat_keeps_the_problems_of_the_attempt_before(cfg, flaf):
+    """Refused SQL, then an unreadable reply: the reformat call must still carry the validator's problems."""
+    llm = FakeLlm(planner=[c_spec()], sql_author=[unsafe(1), "Sure! Here is the SQL.", GOOD], verifier=[PASS])
+    state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
+    _agent, _system, user, history = llm.calls[3]
+    assert history[0] == ("assistant", "Sure! Here is the SQL.") and "could not be read" in history[1][1]
+    assert "secret_1" in user and "[V0" in user                       # the earlier problems and the refused SQL
+    assert state["verified"] is True
+
+
+def test_a_verifier_fix_without_a_serious_issue_is_asked_again_not_sent_to_the_author(cfg, flaf):
+    llm = FakeLlm(planner=[c_spec()], sql_author=[GOOD], verifier=[LOW_FIX, PASS])
+    state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
+    assert state["author_calls"] == 1 and state["verified"] is True
+    assert "high or medium" in llm.calls[-1][3][-1][1]
+
+
+def test_an_unreadable_verifier_stops_the_run_not_verified_without_an_author_call(cfg, flaf):
+    llm = FakeLlm(planner=[c_spec()], sql_author=[GOOD], verifier=["hmm", "still not json"])
+    state = run_graph(deps(cfg, flaf, llm, c_db()), REQUEST)
+    assert state["stop_reason"] == "verifier_unreadable" and state["verified"] is False
+    assert state["author_calls"] == 1 and state["best"] == 0
+    assert llm.calls[3][3][0] == ("assistant", "hmm")
+
+
+def _ran(fails=(), review=None, refused=False):
+    """An attempt that reached the executor: row-check FAILs per filter set."""
+    return {"queries": {"chart": "SELECT 1"}, "validation": [{"id": "V01", "status": "FAIL" if refused else "PASS"}],
+            "static_checks": [], "runs": {"chart": {"default": {}}},
+            "row_checks": [{"id": i, "query": "drilldown", "run": r, "status": "FAIL"} for i, r in fails],
+            "review": review or {}}
+
+
+def test_the_best_attempt_prefers_one_that_ran_and_counts_each_failed_check_once():
+    ran = _ran(fails=[("R09", "default"), ("R09", "last_year"), ("R09", "one_cluster")])
+    never_ran = {**_attempt(), "static_checks": [{"id": "S08", "query": "chart", "status": "FAIL"}]}
+    assert pick_best([ran, never_ran]) == 0
+    reviewed = _ran(review={"verdict": "fix", "issues": [{"severity": "high"}]})
+    cut_short = {**_attempt(), "runs": {}}                            # stopped by a database or model error
+    assert pick_best([reviewed, cut_short]) == 0

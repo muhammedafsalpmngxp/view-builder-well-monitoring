@@ -472,17 +472,24 @@ history.
 ```
 
 - `pass` counts only when there is no high or medium issue.
-- An unreadable reply gets one retry (`messages.yaml: reformat_json`). A second unreadable reply is treated as
-  `fix` with one high issue: "the verifier's reply could not be read". So the attempt is never verified by
-  default.
+- An unreadable reply gets one retry (`messages.yaml: reformat_json`). So does a `fix` that names no high or
+  medium issue (`messages.yaml: verifier_unclear`): there is nothing the author must change. If the retry still
+  gives no usable verdict, the run stops NOT VERIFIED (`stop_reason` `verifier_unreadable` or `verifier_unclear`)
+  without spending an author call. (Changed 2026-12-08; before, an unreadable reply was sent to the author as a
+  high issue.)
 
 ### 8.9 `finalize` (code): `nodes/finalize.py`, using `output/writer.py`
 
 1. **Pick the best attempt:**
-   - the fewest FAILs;
+   - an attempt with queries over one without, SQL the validator accepted over SQL it refused;
+   - then the one that got furthest: judged by the verifier, then ran on the database, then code checks only;
+   - then the fewest distinct FAILs (one per check id and query: the same row check failing under every filter
+     set is one problem);
    - then verifier pass over not pass;
    - then the fewest high and medium issues;
    - then the latest.
+   SQL the validator refused is never written to a file, listed in `meta.json` `files` or returned as the answer;
+   `report.md` says it was refused.
 2. **`verified`** means that attempt has 0 FAIL checks, the verifier ran and said pass, and the run was not
    `--no-run`.
 3. **Write** `out/<run-id>/` (§6).
@@ -591,11 +598,13 @@ Short templates with placeholders:
 
 ### 9.5 Model settings (`config/settings.yaml: llm`)
 
-| Agent | Tier | Temperature | JSON mode | Notes |
-|---|---|---|---|---|
-| planner | main | 0 | yes | |
-| sql_author | main | 0 | no | reasoning effort `high` where the model supports it, as in Ask Data |
-| verifier | main | 0 | yes | reasoning effort `high` |
+Every agent uses the one model in `.env` (`SVB_LLM_MODEL`).
+
+| Agent | Temperature | JSON mode | Notes |
+|---|---|---|---|
+| planner | 0 | yes | |
+| sql_author | 0 | no | reasoning effort `high` where the model supports it, as in Ask Data |
+| verifier | 0 | yes | reasoning effort `high` |
 
 `llm.py` is a small version of Ask Data's:
 - `ChatOpenAI` with `base_url`, model and key from `.env`;
@@ -780,7 +789,7 @@ columns:  {category: Category, value: Value, parameter: Parameter, period: Perio
 | `default` | none (the SQL's own defaults: year to date, monthly) | all |
 | `total` | `@mode = 'total'` | trend |
 | `last_year` | `@start_date` = 1 Jan last year, `@end_date` = 31 Dec last year | all |
-| `one_cluster` | `@cluster` = the first `cluster_name` in the cache | all |
+| `one_cluster` | `@cluster` = the cluster the most records use (ranked when the cache is built, from the area's `cluster_key` and `cluster_used_in`), else the most frequent cached `cluster_name` | all |
 
 ### 13.4 `config/allowlist.yaml`
 

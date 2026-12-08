@@ -242,7 +242,32 @@ class Builder:
 
     # ── the whole build ──────────────────────────────────────────────────────────────────────────────────────────
 
-    def build(self, tables: list[str], functions: list[str], date_columns: list[str], folder: Path) -> dict:
+    def cluster_ranking(self, cluster: Any, tables: list[str], limit: int = 50) -> list[list[Any]]:
+        """The cluster names with the number of records that use each, most first (area keys cluster_names,
+        cluster_key, cluster_used_in). Empty when the link is not set, names a table outside the area or a hidden
+        column."""
+        names = str(getattr(cluster, "cluster_names", "") or "").lower()
+        key = str(getattr(cluster, "cluster_key", "") or "").lower()
+        used = str(getattr(cluster, "cluster_used_in", "") or "").lower()
+        if names.count(".") != 2 or used.count(".") != 2 or not key:
+            return []
+        ls, lt, lname = names.split(".")
+        us, ut, ucol = used.split(".")
+        if f"{ls}.{lt}" not in tables or f"{us}.{ut}" not in tables:
+            log.warn(f"cache: cluster ranking skipped ({names} or {used} is not one of the area's tables)")
+            return []
+        if any(self.hidden(s, t, c) for s, t, c in ((ls, lt, lname), (ls, lt, key), (us, ut, ucol))):
+            return []
+        lookup, records = self.three_part(f"{ls}.{lt}"), self.three_part(f"{us}.{ut}")
+        res = self.run(f"SET NOCOUNT ON;\nSELECT TOP ({int(limit)}) c.{q(lname)} AS name, COUNT_BIG(1) AS records\n"
+                       f"FROM {lookup} AS c\n"
+                       f"JOIN {records} AS u ON u.{q(ucol)} = c.{q(key)}\n"
+                       f"WHERE c.{q(lname)} IS NOT NULL\nGROUP BY c.{q(lname)}\n"
+                       f"ORDER BY COUNT_BIG(1) DESC, c.{q(lname)};", limit)
+        return [[str(r[0]), int(r[1] or 0)] for r in res.rows if r and r[0] is not None]
+
+    def build(self, tables: list[str], functions: list[str], date_columns: list[str], folder: Path,
+              cluster: Any = None) -> dict:
         started = time.time()
         tables = [t.lower() for t in tables]
         log.info(f"cache: reading the catalog for {len(tables)} tables")
@@ -285,6 +310,12 @@ class Builder:
                         hints.append(h)
                 except Exception as exc:  # noqa: BLE001
                     log.warn(f"cache: value hints of {t} failed ({exc})")
+        ranked: list[list[Any]] = []
+        if cluster is not None:
+            try:
+                ranked = self.cluster_ranking(cluster, tables)
+            except Exception as exc:  # noqa: BLE001 - the one-cluster run falls back to the cached names
+                log.warn(f"cache: cluster ranking failed ({exc})")
         folder.mkdir(parents=True, exist_ok=True)
         store.write_text(folder / store.SCHEMA, render_schema(structure))
         store.write_json(folder / store.PROFILES, {"built_at": time.time(), "sample_rows": cs.sample_rows,
@@ -296,7 +327,7 @@ class Builder:
         store.write_json(folder / store.STRUCTURE, structure)
         store.write_text(folder / store.FINGERPRINT, store.fingerprint(structure))
         meta = {"built_at": time.time(), "database": self.database, "tables": tables, "missing": missing,
-                "functions": functions, "version": store.BUILDER_VERSION,
+                "functions": functions, "version": store.BUILDER_VERSION, "cluster_ranked": ranked,
                 "seconds": round(time.time() - started, 1)}
         store.write_json(folder / store.META, meta)
         log.info(f"cache: written to {folder} in {meta['seconds']} s")

@@ -1,7 +1,8 @@
 """The LangGraph pipeline (design 5 and 8.10).
 
 load_context -> planner -> sql_author -> validator -> sqlcheck -> executor -> rowcheck -> verifier -> finalize.
-Any problem goes back to sql_author while the one budget allows; any stop (``stop_reason``) goes to finalize.
+Any problem goes back to sql_author while its budget allows (failed code checks and the verifier's "fix" each have
+their own); any stop (``stop_reason``) goes to finalize.
 """
 from __future__ import annotations
 
@@ -73,7 +74,7 @@ def run_graph(deps: Deps, request: str, *, run_id: str = "", area_hint: str = ""
               outputs_limit: list[str] | None = None, no_run: bool = False) -> dict:
     state: BuildState = {"request": request, "run_id": run_id, "area_hint": area_hint or "",
                          "outputs_limit": list(outputs_limit or []), "no_run": bool(no_run), "author_calls": 0,
-                         "tried": [], "attempts": [], "attempt_open": False, "feedback": "", "parse_error": "",
-                         "stop_reason": "", "error": ""}
-    limit = 10 + 8 * deps.cfg.settings.budget.max_author_calls
+                         "verifier_repairs": 0, "open_issues": [], "tried": [], "attempts": [],
+                         "attempt_open": False, "feedback": "", "retry_feedback": "", "parse_error": "", "stop_reason": "", "error": ""}
+    limit = 10 + 8 * deps.cfg.settings.budget.total_author_calls
     return build_graph(deps).invoke(state, {"recursion_limit": limit})

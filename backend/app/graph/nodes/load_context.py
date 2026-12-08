@@ -28,7 +28,7 @@ def run(state: dict, deps: Deps) -> dict:
     if missing:
         log.warn("tables of the rules that the cache does not have: " + ", ".join(missing))
 
-    cluster = context.first_value(cache, area.cluster_names)
+    cluster = context.test_cluster(cache, area)
     test_runs = []
     for t in cfg.settings.test_runs:
         values = dict(t.set)

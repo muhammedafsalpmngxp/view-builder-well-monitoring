@@ -124,3 +124,20 @@ def test_every_prompt_and_reply_is_saved_without_the_key(fake, tmp_path):
     text = (tmp_path / "llm" / "01-planner.md").read_text(encoding="utf-8")
     assert "SYSTEM TEXT" in text and "USER TEXT" in text and "REPLY ONE" in text
     assert "sk-test-secret-123" not in text
+
+
+# ── one model for every agent ────────────────────────────────────────────────────────────────────────────────────
+
+def test_every_agent_uses_the_one_model(fake, monkeypatch):
+    monkeypatch.setenv("SVB_LLM_FAST_MODEL", "model-other")          # an old variable left in .env changes nothing
+    fake.script = [FakeReply("a"), FakeReply("b"), FakeReply("c")]
+    c = client()
+    replies = [c.chat(agent, "S", "U") for agent in ("planner", "sql_author", "verifier")]
+    assert [b["model"] for b in fake.built] == ["model-x"] * 3
+    assert [r.model for r in replies] == ["model-x"] * 3
+
+
+def test_the_saved_prompt_names_the_model(fake, tmp_path):
+    fake.script = [FakeReply("{}")]
+    client(tmp_path).chat("planner", "S", "U")
+    assert "model: model-x" in (tmp_path / "llm" / "01-planner.md").read_text(encoding="utf-8")
