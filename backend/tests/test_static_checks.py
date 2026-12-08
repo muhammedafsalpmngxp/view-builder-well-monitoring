@@ -171,7 +171,7 @@ def test_s09_try_cast_around_a_trimmed_text_date_is_fine(cfg, flaf, corpus, char
 
 
 def test_s10_a_shared_cte_that_differs(cfg, flaf, corpus, chart, drill):
-    sql = mutate(drill, "AND [lead_time_days] <  @lead_days", "AND [lead_time_days] <= @lead_days")
+    sql = mutate(drill, "WHERE [lead_time_days] <  @lead_days", "WHERE [lead_time_days] <= @lead_days")
     assert status(run(cfg, flaf, corpus, {"chart": chart, "drilldown": sql}), "S10", "drilldown") == "FAIL"
 
 

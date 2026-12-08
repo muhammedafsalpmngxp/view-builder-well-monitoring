@@ -35,6 +35,34 @@ areas:
         replace_text:
           - find: "Run the self-check (§19) and reply in the layout of §18."
             replace: "Run the self-check (§19) and reply in the layout the prompt gives."
+          # Issued After Rig On counts as delayed (2026-12-08): "issued less than 90 days prior to Rig On" is
+          # Lead Time < @lead_days, negative lead times included, as in chart 52B. Remove these once the master says so.
+          - find: |-
+              - **Issued After Rig On is never counted as delayed**, and is not part of "issued less than 90 days prior to Rig On".
+            replace: |-
+              - **Delayed** = Issued Delayed + Issued After Rig On: issued, and Lead Time < `@lead_days` (negative lead times count).
+              - **Issued After Rig On is counted as delayed**: it is part of every delayed measure, including "issued less than 90
+                days prior to Rig On". A status chart still shows it as its own category.
+          - find: "| Issued Delayed: issued by `@as_of`, and `0 <= Lead Time < @lead_days` | Scheduled Rig On |"
+            replace: "| Delayed (§5.2): issued by `@as_of`, and `Lead Time < @lead_days`, Issued After Rig On included | Scheduled Rig On |"
+          - find: |-
+              Instance: FLAFs issued late (Issued Delayed, placed by the Scheduled
+              Rig On). For another measure change the `MeasureRows` CTE (its condition and its `[period_date]`) and the series
+              names; §17 has the other common versions.
+            replace: |-
+              Instance: FLAFs issued late (Delayed = Issued Delayed + Issued After
+              Rig On, placed by the Scheduled Rig On). For another measure change the `MeasureRows` CTE (its condition and its
+              `[period_date]`) and the series names; §17 has the other common versions.
+          - find: |-
+              -- Issued Delayed: issued with less than @lead_days lead time, not after rig-on; placed by Scheduled Rig On
+            replace: |-
+              -- Delayed: issued with less than @lead_days lead time, after rig-on included; placed by Scheduled Rig On
+          - find: |-
+              WHERE [lead_time_days] >= 0
+                    AND [lead_time_days] <  @lead_days
+            replace: "WHERE [lead_time_days] <  @lead_days"
+          - find: "7. **Statuses:** Issued After Rig On is never counted as delayed. A status chart's"
+            replace: "7. **Statuses:** Issued After Rig On is counted as delayed (§5.2). A status chart's"
     tables:
       - well.well_master
       - ref.cluster

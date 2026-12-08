@@ -163,7 +163,9 @@ Every well with a valid Scheduled Rig On has exactly one status as of `@as_of`. 
 - **Issued** = Issued On Time + Issued Delayed + Issued After Rig On.
 - **Pending** = Overdue + Due Today + Upcoming.
 - **Past deadline** = Overdue + Due Today.
-- **Issued After Rig On is never counted as delayed**, and is not part of "issued less than 90 days prior to Rig On".
+- **Delayed** = Issued Delayed + Issued After Rig On: issued, and Lead Time < `@lead_days` (negative lead times count).
+- **Issued After Rig On is counted as delayed**: it is part of every delayed measure, including "issued less than 90
+  days prior to Rig On". A status chart still shows it as its own category.
 
 ### 5.3 Rig-sequence facts (from `drilling_sequence`)
 
@@ -226,7 +228,7 @@ Anything else you build from §5 and §7.
 | Measure name | Records | Placed by | Plan series |
 |---|---|---|---|
 | "Actual - Nos of FLAF's pending to be issued having scheduled 'Rig on Location' less than 90 days away" | Past deadline: not issued by `@as_of`, and Planned FLAF Date `<= @as_of` | Planned FLAF Date | `0`, named with `Plan - ` |
-| "Actual - Total Nos of FLAF's issued less than 90 days prior to scheduled 'Rig on Location'" | Issued Delayed: issued by `@as_of`, and `0 <= Lead Time < @lead_days` | Scheduled Rig On | `0`, named with `Plan - ` |
+| "Actual - Total Nos of FLAF's issued less than 90 days prior to scheduled 'Rig on Location'" | Delayed (§5.2): issued by `@as_of`, and `Lead Time < @lead_days`, Issued After Rig On included | Scheduled Rig On | `0`, named with `Plan - ` |
 | "Actual - Issued (Nos)", "Actual No of FLAF (Nos)" | Issued by `@as_of` | FLAF Issue Date | none |
 | "Average FLAF Lead Time (Days)" | `AVG` of Lead Time over the issued wells with a valid Scheduled Rig On; negative lead times count | FLAF Issue Date | none |
 | "FLAF On-Time Issue (%)" | Issued On Time × 100.0 / the issued wells with a valid Scheduled Rig On | FLAF Issue Date | none |
@@ -580,9 +582,9 @@ Periods AS
 
 ## 12. Template A: trend, one series with Plan = 0
 
-The shape for any single measure over periods. Instance: FLAFs issued late (Issued Delayed, placed by the Scheduled
-Rig On). For another measure change the `MeasureRows` CTE (its condition and its `[period_date]`) and the series
-names; §17 has the other common versions.
+The shape for any single measure over periods. Instance: FLAFs issued late (Delayed = Issued Delayed + Issued After
+Rig On, placed by the Scheduled Rig On). For another measure change the `MeasureRows` CTE (its condition and its
+`[period_date]`) and the series names; §17 has the other common versions.
 
 ### Chart
 
@@ -663,14 +665,13 @@ FlafDates AS
 ),
 MeasureRows AS
 (
-    -- Issued Delayed: issued with less than @lead_days lead time, not after rig-on; placed by Scheduled Rig On
+    -- Delayed: issued with less than @lead_days lead time, after rig-on included; placed by Scheduled Rig On
     SELECT
         [well_id], [cluster_code], [well_type_id], [well_name],
         [rig_on_date], [planned_flaf_date], [flaf_issue_date], [lead_time_days],
         [rig_on_date] AS [period_date]
     FROM FlafDates
-    WHERE [lead_time_days] >= 0
-      AND [lead_time_days] <  @lead_days
+    WHERE [lead_time_days] <  @lead_days
 )
 SELECT
     p.[period_label]            AS [Parameter],
@@ -1584,7 +1585,7 @@ The chart then counts `Bands b LEFT JOIN CategoryRows r ON r.[sort_order] = b.[s
    `<= @as_of`, or `<=` the period's state date for a period-end state.
 5. **Ids:** every well-id join casts both sides to `VARCHAR(100)`. No well id is cast to a number.
 6. **Filters:** the §8.3 block is on every population. `plant_description` is never joined into a population.
-7. **Statuses:** Issued After Rig On is never counted as delayed. A status chart's categories add up to its
+7. **Statuses:** Issued After Rig On is counted as delayed (§5.2). A status chart's categories add up to its
    population, except a group category.
 8. **Periods:** they come from `fn_GetPeriods`, cut to the range or the window, and empty periods are kept.
    `ORDER BY seq` and `OPTION (MAXRECURSION 0)`.

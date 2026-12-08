@@ -74,14 +74,13 @@ FlafDates AS
 ),
 MeasureRows AS
 (
-    -- Issued Delayed: issued with less than @lead_days lead time, not after rig-on; placed by Scheduled Rig On
+    -- Delayed: issued with less than @lead_days lead time, after rig-on included; placed by Scheduled Rig On
     SELECT
         [well_id], [cluster_code], [well_type_id], [well_name],
         [rig_on_date], [planned_flaf_date], [flaf_issue_date], [lead_time_days],
         [rig_on_date] AS [period_date]
     FROM FlafDates
-    WHERE [lead_time_days] >= 0
-      AND [lead_time_days] <  @lead_days
+    WHERE [lead_time_days] <  @lead_days
 ),
 PlantDisplay AS
 (
