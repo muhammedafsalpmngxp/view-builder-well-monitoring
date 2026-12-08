@@ -41,6 +41,7 @@ areas:
               - **Issued After Rig On is never counted as delayed**, and is not part of "issued less than 90 days prior to Rig On".
             replace: |-
               - **Delayed** = Issued Delayed + Issued After Rig On: issued, and Lead Time < `@lead_days` (negative lead times count).
+                Always placed by the Scheduled Rig On (§7.1).
               - **Issued After Rig On is counted as delayed**: it is part of every delayed measure, including "issued less than 90
                 days prior to Rig On". A status chart still shows it as its own category.
           - find: "| Issued Delayed: issued by `@as_of`, and `0 <= Lead Time < @lead_days` | Scheduled Rig On |"
@@ -61,8 +62,22 @@ areas:
               WHERE [lead_time_days] >= 0
                     AND [lead_time_days] <  @lead_days
             replace: "WHERE [lead_time_days] <  @lead_days"
-          - find: "7. **Statuses:** Issued After Rig On is never counted as delayed. A status chart's"
-            replace: "7. **Statuses:** Issued After Rig On is counted as delayed (§5.2). A status chart's"
+          - find: |-
+              7. **Statuses:** Issued After Rig On is never counted as delayed. A status chart's categories add up to its
+                 population, except a group category.
+            replace: |-
+              7. **Statuses:** Issued After Rig On is counted as delayed (§5.2), and every delayed FLAF is placed by the Scheduled
+                 Rig On, never by the FLAF Issue Date (§7.1). A status chart's categories add up to its population, except a group
+                 category.
+          # A delayed FLAF is always placed by the Scheduled Rig On, even when the request says "by issue" (2026-12-08).
+          - find: |-
+              - A §6 measure keeps the placing date §6 gives it.
+            replace: |-
+              - A §6 measure keeps the placing date §6 gives it.
+              - **A delayed FLAF is always placed by the Scheduled Rig On.** This holds for Delayed, Issued Delayed, Issued After
+                Rig On, "issued late" and lead time against rig-on, in every chart kind. Words such as "by issue", "by issue date",
+                "by issued month" or "delay by issue" in the request name the measure (FLAFs judged at issue), not its placing
+                date: never place a delayed FLAF by the FLAF Issue Date, and write no `ASSUMED:` about it.
     tables:
       - well.well_master
       - ref.cluster

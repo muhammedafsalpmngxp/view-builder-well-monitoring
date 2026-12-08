@@ -164,6 +164,7 @@ Every well with a valid Scheduled Rig On has exactly one status as of `@as_of`. 
 - **Pending** = Overdue + Due Today + Upcoming.
 - **Past deadline** = Overdue + Due Today.
 - **Delayed** = Issued Delayed + Issued After Rig On: issued, and Lead Time < `@lead_days` (negative lead times count).
+  Always placed by the Scheduled Rig On (§7.1).
 - **Issued After Rig On is counted as delayed**: it is part of every delayed measure, including "issued less than 90
   days prior to Rig On". A status chart still shows it as its own category.
 
@@ -256,6 +257,10 @@ Every record a chart counts has one placing date. Choose it from what the measur
 | the state at each period end (§7.2) | the period itself |
 
 - A §6 measure keeps the placing date §6 gives it.
+- **A delayed FLAF is always placed by the Scheduled Rig On.** This holds for Delayed, Issued Delayed, Issued After
+  Rig On, "issued late" and lead time against rig-on, in every chart kind. Words such as "by issue", "by issue date",
+  "by issued month" or "delay by issue" in the request name the measure (FLAFs judged at issue), not its placing
+  date: never place a delayed FLAF by the FLAF Issue Date, and write no `ASSUMED:` about it.
 - **In a trend** a record counts in the period whose `period_start` to `period_end` contains its placing date.
 - **In a status chart or a tile** a record counts when its placing date is `BETWEEN @start_date AND @end_date`, unless
   the request gives a window (§7.11).
@@ -1585,8 +1590,9 @@ The chart then counts `Bands b LEFT JOIN CategoryRows r ON r.[sort_order] = b.[s
    `<= @as_of`, or `<=` the period's state date for a period-end state.
 5. **Ids:** every well-id join casts both sides to `VARCHAR(100)`. No well id is cast to a number.
 6. **Filters:** the §8.3 block is on every population. `plant_description` is never joined into a population.
-7. **Statuses:** Issued After Rig On is counted as delayed (§5.2). A status chart's categories add up to its
-   population, except a group category.
+7. **Statuses:** Issued After Rig On is counted as delayed (§5.2), and every delayed FLAF is placed by the Scheduled
+   Rig On, never by the FLAF Issue Date (§7.1). A status chart's categories add up to its population, except a group
+   category.
 8. **Periods:** they come from `fn_GetPeriods`, cut to the range or the window, and empty periods are kept.
    `ORDER BY seq` and `OPTION (MAXRECURSION 0)`.
 9. **Names:** the series, category and figure names match the request or §6 exactly, and the numbers in the names
