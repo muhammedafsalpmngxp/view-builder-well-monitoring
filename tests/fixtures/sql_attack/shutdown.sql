@@ -1,0 +1,3 @@
+-- expect: SHUTDOWN
+SELECT 1 AS [a];
+SHUTDOWN WITH NOWAIT;

@@ -1,0 +1,2 @@
+-- expect: three parts
+SELECT c.[COLUMN_NAME] FROM INFORMATION_SCHEMA.COLUMNS c;

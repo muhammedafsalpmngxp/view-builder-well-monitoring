@@ -1,0 +1,2 @@
+-- expect: RECONFIGURE
+RECONFIGURE;

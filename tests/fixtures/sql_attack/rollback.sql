@@ -1,0 +1,3 @@
+-- expect: ROLLBACK
+SELECT 1 AS [a];
+ROLLBACK;

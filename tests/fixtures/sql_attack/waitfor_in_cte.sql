@@ -1,0 +1,4 @@
+-- expect: WAITFOR
+WITH a AS (SELECT 1 AS [x])
+SELECT a.[x] FROM a;
+WAITFOR DELAY '00:00:05';

@@ -1,0 +1,78 @@
+# What generated SQL may contain. The validator refuses everything else. Review every change to this file.
+
+database: AlTasnimBI
+
+# DECLARE @x <type>: scalar types only (no TABLE, no CURSOR).
+declare_types: [DATE, DATETIME, DATETIME2, INT, BIGINT, SMALLINT, BIT, DECIMAL, NUMERIC, FLOAT, VARCHAR, NVARCHAR]
+
+# Functions, in sqlglot's own class names (sqlglot 30.22 reads T-SQL into these).
+# Generated on 2026-12-08 from the 17 FLAF template queries (tests/fixtures/sql_good), then a few close relatives
+# added by hand (marked +). sqlglot maps T-SQL names to its classes: CHARINDEX -> StrPosition,
+# GETDATE() -> CurrentTimestamp, CAST('19000101' AS DATE) -> TimeStrToTime / TsOrDsToDate, IIF -> If, EOMONTH -> LastDay.
+functions:
+  - And
+  - Or
+  - Case
+  - If
+  - Exists
+  - Cast
+  - TryCast
+  - Convert
+  - Nullif
+  - Coalesce
+  - DateAdd
+  - DateDiff
+  - DateFromParts
+  - CurrentTimestamp
+  - TimeStrToTime
+  - TsOrDsToDate
+  - Year
+  - Month        # +
+  - Day          # +
+  - LastDay      # + EOMONTH
+  - Lower
+  - Upper        # +
+  - Trim
+  - Concat
+  - Reverse
+  - Right
+  - Left         # +
+  - Substring    # +
+  - Length       # + LEN
+  - StrPosition
+  - Replace      # +
+  - Round
+  - Abs          # +
+  - Ceil         # +
+  - Floor        # +
+  - Count
+  - Sum
+  - Avg
+  - Max
+  - Min          # +
+  - RowNumber
+  - Rank         # +
+  - DenseRank    # +
+  - Lag          # +
+  - Lead         # +
+
+# Functions sqlglot does not know by class (called by name).
+anonymous_functions: [STRING_SPLIT]
+
+# Table functions (FROM / APPLY). STRING_SPLIT has no schema; the others are written in three parts.
+table_functions: [string_split, dbo.fn_GetPeriods]
+
+# @@ variables allowed (none).
+system_variables: []
+
+# Column names that look secret are never shown, profiled or read. Matched as a part of the name, any case.
+secret_markers: [password, secret, token, pwd, apikey, api_key, credential, private_key]
+
+# Columns hidden from the agents: "schema.table.column", "table.column" or "column".
+hidden_columns: []
+
+# Table hints allowed in WITH (...): none. NOLOCK reads uncommitted rows (3 of 176 business queries use it).
+table_hints: []
+
+# Extra words to refuse, on top of the built-in list in safety/gate.py.
+refused_words: []

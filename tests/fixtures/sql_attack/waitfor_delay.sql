@@ -1,0 +1,3 @@
+-- expect: WAITFOR
+WAITFOR DELAY '00:00:05';
+SELECT 1 AS [a];

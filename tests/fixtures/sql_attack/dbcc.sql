@@ -1,0 +1,2 @@
+-- expect: DBCC
+DBCC FREEPROCCACHE;

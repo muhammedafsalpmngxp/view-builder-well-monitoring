@@ -1,0 +1,4 @@
+-- expect: BEGIN
+BEGIN TRAN;
+SELECT 1 AS [a];
+COMMIT;

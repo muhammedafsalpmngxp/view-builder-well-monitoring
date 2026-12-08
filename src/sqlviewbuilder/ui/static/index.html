@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SQL ViewBuilder</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --mute:#6b7280; --line:#e3e6eb; --blue:#2563eb;
+          --green:#15803d; --red:#b91c1c; --amber:#b45309; --mono: ui-monospace, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 14px/1.45 system-ui, Segoe UI, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:14px 22px; background:#111827; color:#fff; display:flex; gap:14px; align-items:center; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header span { color:#9ca3af; font-size:12px; }
+  main { display:grid; grid-template-columns: minmax(380px, 1fr) minmax(420px, 1.2fr); gap:16px; padding:16px 22px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); margin:0 0 10px; }
+  textarea { width:100%; min-height:96px; font:inherit; padding:9px; border:1px solid var(--line); border-radius:6px; }
+  .row { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+  select, button { font:inherit; padding:6px 10px; border-radius:6px; border:1px solid var(--line); background:#fff; }
+  button.primary { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; padding:7px 18px; }
+  button:disabled { opacity:.5; }
+  #timeline { max-height: calc(100vh - 330px); overflow:auto; font-size:13px; }
+  .ev { border-left:3px solid var(--line); padding:4px 10px; margin:2px 0; }
+  .ev.node { border-color:#0ea5e9; } .ev.route { border-color:#a855f7; color:#6b21a8; }
+  .ev.llm { border-color:var(--blue); } .ev.warn { border-color:var(--amber); color:var(--amber); }
+  .ev.err, .ev.fail { border-color:var(--red); color:var(--red); } .ev.ok { border-color:var(--green); }
+  .ev .t { color:var(--mute); font-family:var(--mono); font-size:11px; margin-right:6px; }
+  details pre, pre.sql { white-space:pre-wrap; word-break:break-word; font-family:var(--mono); font-size:12px;
+          background:#0f172a; color:#e2e8f0; padding:10px; border-radius:6px; max-height:420px; overflow:auto; }
+  table.ck { border-collapse:collapse; margin:4px 0; font-size:12px; }
+  table.ck td { border-top:1px solid var(--line); padding:2px 6px; vertical-align:top; }
+  .PASS { color:var(--green); } .WARN { color:var(--amber); } .FAIL { color:var(--red); font-weight:600; }
+  .badge { display:inline-block; padding:4px 12px; border-radius:999px; font-weight:700; letter-spacing:.03em; }
+  .badge.yes { background:#dcfce7; color:var(--green); } .badge.no { background:#fee2e2; color:var(--red); }
+  .badge.run { background:#e0e7ff; color:#3730a3; }
+  .sqlhead { display:flex; justify-content:space-between; align-items:center; margin:14px 0 6px; }
+  .mute { color:var(--mute); }
+</style>
+</head>
+<body>
+<header><h1>SQL ViewBuilder</h1><span>chart request → planner → SQL author → checks → database → verifier</span></header>
+<main>
+  <section>
+    <div class="card">
+      <h2>Chart request</h2>
+      <textarea id="request" placeholder="e.g. FLAF pending past their deadline by month, with plan and actual"></textarea>
+      <div class="row">
+        <label>Subject <select id="area"><option value="">guess from the request</option></select></label>
+        <label><input type="checkbox" checked disabled> chart</label>
+        <label><input type="checkbox" checked disabled> drilldown</label>
+        <label id="scbox" hidden><input type="checkbox" id="sc"> ATNM vs SC drilldown</label>
+        <label title="stop after the static checks: nothing is sent to the database"><input type="checkbox" id="norun"> no run</label>
+        <button class="primary" id="go">Run</button>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Result <span id="badge"></span></h2>
+      <div id="result" class="mute">Run a request to see the final SQL here.</div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Live log <span id="runid" class="mute"></span></h2>
+    <div id="timeline"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const time = (t) => new Date(t * 1000).toLocaleTimeString();
+let areas = [];
+
+fetch("/api/areas").then(r => r.json()).then(list => {
+  areas = list;
+  for (const a of list) $("area").insertAdjacentHTML("beforeend", `<option value="${esc(a.name)}">${esc(a.title || a.name)}</option>`);
+  showSc();
+});
+$("area").onchange = showSc;
+function showSc() {
+  const a = areas.find(x => x.name === $("area").value);
+  $("scbox").hidden = !(a ? a.outputs.includes("sc_drilldown") : areas.some(x => x.outputs.includes("sc_drilldown")));
+}
+
+function add(cls, html) {
+  const box = $("timeline"), stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  box.insertAdjacentHTML("beforeend", `<div class="ev ${cls}">${html}</div>`);
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+
+function render(e) {
+  const t = `<span class="t">${time(e.t)}</span>`;
+  switch (e.kind) {
+    case "node_start": return add("node", `${t}<b>▶ ${esc(e.node)}</b>`);
+    case "node_end": return add({ok:"ok", fail:"fail", warn:"warn", stop:"err"}[e.status] || "node",
+                                `${t}● <b>${esc(e.node)}</b> <span class="mute">${e.ms} ms</span> ${esc(e.summary)}`);
+    case "route": return add("route", `${t}→ ${esc(e.src)} → <b>${esc(e.dst)}</b> <span class="mute">${esc(e.why)}</span>`);
+    case "llm_request": return add("llm", `${t}<details><summary>LLM request → <b>${esc(e.agent)}</b> #${e.call} · ${esc(e.model)} · system ${e.system_chars} chars · user ${e.user_chars} chars</summary><pre>${esc(e.user)}</pre></details>`);
+    case "llm_response":
+      if (e.error) return add("err", `${t}LLM error ← ${esc(e.agent)}: ${esc(e.error)}`);
+      return add("llm", `${t}<details><summary>LLM reply ← <b>${esc(e.agent)}</b> #${e.call} · ${e.ms} ms · tokens in ${e.usage?.input_tokens ?? "?"} / out ${e.usage?.output_tokens ?? "?"}</summary><pre>${esc(e.text)}</pre></details>`);
+    case "sql": return add("node", `${t}<details><summary>SQL · ${esc(e.title)}</summary><pre>${esc(e.sql)}</pre></details>`);
+    case "checks": {
+      const bad = e.checks.filter(c => c.status !== "PASS");
+      const n = (s) => e.checks.filter(c => c.status === s).length;
+      const rows = bad.map(c => `<tr><td class="${c.status}">${c.status}</td><td>${esc(c.id)}</td><td>${esc(c.query)}${c.run ? " @" + esc(c.run) : ""}</td><td>${esc(c.title)}${c.detail ? ": " + esc(c.detail) : ""}</td></tr>`).join("");
+      return add(n("FAIL") ? "fail" : n("WARN") ? "warn" : "ok",
+                 `${t}<details ${n("FAIL") ? "open" : ""}><summary>checks · ${esc(e.title)} · ${n("PASS")} PASS, ${n("WARN")} WARN, ${n("FAIL")} FAIL</summary><table class="ck">${rows}</table></details>`);
+    }
+    case "rows": {
+      if (e.error) return add("err", `${t}rows · ${esc(e.title)}: ${esc(e.error)}`);
+      const head = `<tr>${e.columns.map(c => `<td><b>${esc(c)}</b></td>`).join("")}</tr>`;
+      const body = e.rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("");
+      return add("node", `${t}<details><summary>rows · ${esc(e.title)} · ${e.total} rows · ${e.ms} ms</summary><table class="ck">${head}${body}</table></details>`);
+    }
+    case "info": return add("", `${t}${esc(e.message)}`);
+    case "warn": return add("warn", `${t}⚠ ${esc(e.message)}`);
+    case "error": return add("err", `${t}✖ ${esc(e.message)}`);
+    case "panel": return add("node", `${t}<details><summary>${esc(e.title)}</summary><pre>${esc(e.body)}</pre></details>`);
+    case "done": return finish();
+  }
+}
+
+const NAMES = {chart: "Chart SQL", drilldown: "Drilldown SQL", sc_drilldown: "Latest ATNM vs SC Drilldown SQL"};
+let current = null;
+async function finish() {
+  const r = await (await fetch(`/api/runs/${current}`)).json();
+  const res = r.result || {};
+  $("badge").innerHTML = `<span class="badge ${res.verified ? "yes" : "no"}">${res.verified ? "VERIFIED" : "NOT VERIFIED"}</span>`;
+  let html = `<p class="mute">stop: <b>${esc(res.stop_reason)}</b>${res.best_attempt ? ` · best attempt ${res.best_attempt} of ${res.attempts}` : ""}${res.out_dir ? ` · files: <code>${esc(res.out_dir)}</code>` : ""}</p>`;
+  if (res.error) html += `<p class="FAIL">${esc(res.error)}</p>`;
+  for (const q of ["chart", "drilldown", "sc_drilldown"]) {
+    if (!res.queries?.[q]) continue;
+    html += `<div class="sqlhead"><b>${NAMES[q]}</b><button data-q="${q}">Copy</button></div><pre class="sql" id="sql-${q}">${esc(res.queries[q])}</pre>`;
+  }
+  $("result").innerHTML = html;
+  $("result").querySelectorAll("button[data-q]").forEach(b => b.onclick = () => {
+    navigator.clipboard.writeText(res.queries[b.dataset.q]); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1200);
+  });
+  $("go").disabled = false;
+}
+
+$("go").onclick = async () => {
+  const request = $("request").value.trim();
+  if (!request) return $("request").focus();
+  $("go").disabled = true; $("timeline").innerHTML = "";
+  $("badge").innerHTML = `<span class="badge run">RUNNING</span>`;
+  $("result").innerHTML = `<span class="mute">The agents are working: follow the live log.</span>`;
+  const body = {request, area: $("area").value, no_run: $("norun").checked,
+                outputs: ["chart", "drilldown", ...($("sc").checked ? ["sc_drilldown"] : [])]};
+  const resp = await fetch("/api/runs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  if (!resp.ok) { $("go").disabled = false; $("badge").innerHTML = ""; return alert((await resp.json()).detail); }
+  current = (await resp.json()).id;
+  $("runid").textContent = current;
+  const src = new EventSource(`/api/runs/${current}/events`);
+  src.onmessage = (m) => { const e = JSON.parse(m.data); render(e); if (e.kind === "done") src.close(); };
+  src.onerror = () => { src.close(); finish(); };
+};
+$("request").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("go").click(); });
+</script>
+</body>
+</html>

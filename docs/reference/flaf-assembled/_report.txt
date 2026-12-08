@@ -1,0 +1,21 @@
+A-chart              kind=trend  OK | sqlglot ok | unknown text values: ],
+    COUNT(DISTINCT m.[well_id]) AS [Actual - Total Nos of FLAF
+A-drill              kind=trend  OK | sqlglot ok | unknown text values: none
+Pending-chart        kind=trend  OK | sqlglot ok | unknown text values: less than 90 days away],
+    COUNT(DISTINCT m.[well_id]) AS [Actual - Nos of FLAF
+Issued-chart         kind=trend  OK | sqlglot ok | unknown text values: none
+A-window-chart       kind=trend  OK | sqlglot ok | unknown text values: less than 90 days away],
+    COUNT(DISTINCT m.[well_id]) AS [Actual - Nos of FLAF
+B-chart              kind=trend  OK | sqlglot ok | unknown text values: none
+B-drill              kind=trend  OK | sqlglot ok | unknown text values: none
+C-chart              kind=status OK | sqlglot ok | unknown text values: Issued After Rig On, Issued Delayed, Issued On Time, Overdue, Due Today, Upcoming
+C-drill              kind=status OK | sqlglot ok | unknown text values: none
+D-chart              kind=status OK | sqlglot ok | unknown text values: none
+D-drill              kind=status OK | sqlglot ok | unknown text values: none
+D-lookahead-chart    kind=status OK | sqlglot ok | unknown text values: none
+E-chart              kind=status OK | sqlglot ok | unknown text values: none
+E-drill              kind=status OK | sqlglot ok | unknown text values: none
+Engineering-chart    kind=trend  OK | sqlglot ok | unknown text values: none
+Snapshot-chart       kind=trend  OK | sqlglot ok | unknown text values: none
+Bands-chart          kind=status OK | sqlglot ok | unknown text values: none
+assembled files in C:\Users\muham\AppData\Local\Temp\claude\s\580266737925\scratchpad\flaf-assembled

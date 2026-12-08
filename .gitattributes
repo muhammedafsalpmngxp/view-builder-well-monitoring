@@ -1,0 +1,5 @@
+# normal text files: LF in the repository, native line endings on checkout
+* text=auto
+
+# SQL fixtures and reference queries are kept byte for byte (CRLF, as TWise writes them)
+*.sql -text

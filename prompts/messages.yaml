@@ -1,0 +1,83 @@
+# User-message templates. {NAME} placeholders are filled by the code; prompts.py checks they match.
+
+planner_request: |
+  REQUEST:
+  {REQUEST}
+
+  SUBJECT: {AREA}
+  OUTPUTS ALLOWED: {OUTPUTS}
+  DASHBOARD PARAMETERS: {PARAMETERS}
+
+  TABLES AND COLUMNS YOU MAY USE:
+  {SCHEMA}
+
+  Reply with the spec as one JSON object.
+
+planner_retry: |
+  Your spec cannot be used:
+  {ERRORS}
+
+  Reply again with the whole spec as one JSON object, with these fixed.
+
+author_request: |
+  COLUMNS OF THE TABLES YOU MAY USE (types, row counts, and values read from the database):
+  {SCHEMA}
+
+  SPEC (what the chart must show):
+  {SPEC}
+
+  WRITE THESE QUERIES: {OUTPUTS}
+
+  PARAMETER LINES (first in every query, each on one line, defaults worked out from today):
+  {PARAMETERS}
+
+  THE QUERIES WILL BE RUN UNDER THESE FILTER SETS (the defaults replaced as shown):
+  {TEST_RUNS}
+
+  REPLY LAYOUT:
+  {LAYOUT}
+
+author_retry: |
+  ATTEMPT {ATTEMPT} OF {MAX}. Your previous queries had these problems.
+
+  PROBLEMS (fix every one):
+  {PROBLEMS}
+
+  WARNINGS (fix them if you can, or explain them in META notes):
+  {WARNINGS}
+
+  YOUR PREVIOUS QUERIES:
+  {PREVIOUS}
+
+author_final: |
+  Write the queries now, in the reply layout above, and nothing else.
+
+reformat: |
+  Your reply could not be read: {ERROR}
+  Reply again in exactly the reply layout: each query after its marker line, then =====META===== and one JSON
+  object. Nothing else.
+
+verifier_request: |
+  REQUEST:
+  {REQUEST}
+
+  SPEC:
+  {SPEC}
+
+  QUERIES:
+  {QUERIES}
+
+  THE AUTHOR'S NOTES:
+  {NOTES}
+
+  CHECKS (all code checks; none failed):
+  {CHECKS}
+
+  RESULTS (per filter set):
+  {RESULTS}
+
+  Judge the queries and reply with one JSON object.
+
+reformat_json: |
+  Your reply could not be read: {ERROR}
+  Reply again with one JSON object and nothing else.

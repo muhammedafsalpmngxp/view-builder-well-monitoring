@@ -1,0 +1,3 @@
+-- expect: SET
+SET NOCOUNT OFF;
+SELECT 1 AS [a];
