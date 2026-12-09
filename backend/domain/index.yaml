@@ -192,6 +192,9 @@ areas:
                   FROM EngFacts
                   WHERE [action_date] IS NOT NULL
                     AND [days_to_action] > @action_days
+          # a well with several Flowline Start rows uses its latest target date: one date per well (2026-12-09)
+          - find: "| The row with `task_name = 'Flowline Start'` holds the **planned Flowline Start** |"
+            replace: "| The row with `task_name = 'Flowline Start'` holds the **planned Flowline Start**. A well with several such rows uses its **latest** `target_start_date` (one date per well) |"
     tables:
       - well.well_master
       - ref.cluster

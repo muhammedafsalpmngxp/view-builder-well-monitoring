@@ -78,7 +78,7 @@ chart (§11). Run the self-check (§19) and reply in the layout the prompt gives
 | | `earl_start_date` | **Expected rig-on as per the rig sequence** |
 | | `earl_end_date` | Expected rig-off as per the rig sequence |
 | | `load_timestamp`, `id` | The load a row belongs to. The latest row of a well: `ORDER BY load_timestamp DESC, id DESC`. |
-| `[AlTasnimBI].[dbo].[activity_taskplan_job_progress]` (ATNM's construction plan) | `well_id`, `task_name`, `target_start_date` | The row with `task_name = 'Flowline Start'` holds the **planned Flowline Start** |
+| `[AlTasnimBI].[dbo].[activity_taskplan_job_progress]` (ATNM's construction plan) | `well_id`, `task_name`, `target_start_date` | The row with `task_name = 'Flowline Start'` holds the **planned Flowline Start**. A well with several such rows uses its **latest** `target_start_date` (one date per well) |
 | `[AlTasnimBI].[core].[engineering_task_plan]` (engineering's tasks) | `code` | The FLAF review task has `code LIKE 'ENG1000-%'`. The text after the last `-` is the well id. |
 | | `attributes` | Contains `FL & HUP` for flowline and hook-up tasks |
 | | `actual_start` | **Review and action done** (the action date). Text, may be blank. |
