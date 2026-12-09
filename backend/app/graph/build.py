@@ -1,6 +1,7 @@
 """The LangGraph pipeline (design 5 and 8.10).
 
-load_context -> planner -> sql_author -> validator -> sqlcheck -> executor -> rowcheck -> verifier -> finalize.
+router -> load_context -> planner -> sql_author -> validator -> sqlcheck -> executor -> rowcheck -> verifier
+-> finalize.
 Any problem goes back to sql_author while its budget allows (failed code checks and the verifier's "fix" each have
 their own); any stop (``stop_reason``) goes to finalize.
 """
@@ -13,16 +14,16 @@ from langgraph.graph import END, START, StateGraph
 
 from app import observability as log
 from app.llm import LlmError
-from app.graph.nodes import (executor, finalize, load_context, planner, rowcheck, sql_author, sqlcheck, validator,
-                             verifier)
+from app.graph.nodes import (executor, finalize, load_context, planner, router, rowcheck, sql_author, sqlcheck,
+                             validator, verifier)
 from app.graph.nodes._common import Deps
 from app.graph.state import BuildState
 
 __all__ = ["Deps", "build_graph", "run_graph"]
 
-NODES = {"load_context": load_context.run, "planner": planner.run, "sql_author": sql_author.run,
-         "validator": validator.run, "sqlcheck": sqlcheck.run, "executor": executor.run, "rowcheck": rowcheck.run,
-         "verifier": verifier.run, "finalize": finalize.run}
+NODES = {"router": router.run, "load_context": load_context.run, "planner": planner.run,
+         "sql_author": sql_author.run, "validator": validator.run, "sqlcheck": sqlcheck.run,
+         "executor": executor.run, "rowcheck": rowcheck.run, "verifier": verifier.run, "finalize": finalize.run}
 
 
 def _wrap(name: str, fn: Callable, deps: Deps) -> Callable[[dict], dict]:
@@ -61,10 +62,11 @@ def build_graph(deps: Deps):
     g = StateGraph(BuildState)
     for name, fn in NODES.items():
         g.add_node(name, _wrap(name, fn, deps))
-    g.add_edge(START, "load_context")
-    chain = ["load_context", "planner", "sql_author", "validator", "sqlcheck", "executor", "rowcheck", "verifier"]
+    g.add_edge(START, "router")
+    chain = ["router", "load_context", "planner", "sql_author", "validator", "sqlcheck", "executor", "rowcheck",
+             "verifier"]
     for src, nxt in zip(chain, chain[1:] + ["finalize"]):
-        targets = {"finalize", nxt} | ({"sql_author"} if src not in ("load_context", "planner") else set())
+        targets = {"finalize", nxt} | ({"sql_author"} if src not in ("router", "load_context", "planner") else set())
         g.add_conditional_edges(src, _router(src, nxt), {t: t for t in targets})
     g.add_edge("finalize", END)
     return g.compile()
@@ -75,6 +77,7 @@ def run_graph(deps: Deps, request: str, *, run_id: str = "", area_hint: str = ""
     state: BuildState = {"request": request, "run_id": run_id, "area_hint": area_hint or "",
                          "outputs_limit": list(outputs_limit or []), "no_run": bool(no_run), "author_calls": 0,
                          "verifier_repairs": 0, "open_issues": [], "tried": [], "attempts": [],
-                         "attempt_open": False, "feedback": "", "retry_feedback": "", "parse_error": "", "stop_reason": "", "error": ""}
+                         "attempt_open": False, "feedback": "", "retry_feedback": "", "parse_error": "",
+                         "stop_reason": "", "error": ""}
     limit = 10 + 8 * deps.cfg.settings.budget.total_author_calls
     return build_graph(deps).invoke(state, {"recursion_limit": limit})

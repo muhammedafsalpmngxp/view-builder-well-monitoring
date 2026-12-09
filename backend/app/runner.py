@@ -35,7 +35,7 @@ def new_run_id(request: str, area_hint: str = "") -> str:
     try:
         area = rules.pick_area(request, area_hint).name
     except rules.NoRules:
-        area = "none"
+        area = "auto"                       # no keyword: the router node decides (maybe with the model)
     digest = hashlib.sha256(f"{request}|{time.time_ns()}".encode()).hexdigest()[:6]
     return f"{time.strftime('%Y%m%d-%H%M%S')}-{area}-{digest}"
 

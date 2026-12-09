@@ -26,6 +26,11 @@ checks have already passed (no FAIL), so look for what code cannot see: wrong me
   Use the row counts and the drilldown rows shown.
 - **The warnings** the checks raised: say whether each one is a real problem.
 - **The assumptions:** say whether each one is reasonable under the rules.
+- **The date range:** when the spec has a `window`, the query's own window decides the dates, built as the rules'
+  windows section says, and the dashboard parameters keep the rules' defaults. Check the window's dates against the
+  request, not the dashboard range. `@as_of` still follows the dashboard's end date exactly as the rules declare it,
+  so a run with other dashboard dates can change what is issued or pending by `@as_of`: that is correct, not an
+  issue. Never ask for a dashboard filter to be set, a parameter default to change, or a second "today".
 
 # Severity
 

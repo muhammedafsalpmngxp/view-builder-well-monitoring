@@ -114,7 +114,7 @@ def test_good_queries_are_verified_in_one_attempt(cfg, flaf, events):
     state = run_graph(deps(cfg, flaf, llm, db), REQUEST)
     assert state["stop_reason"] == "verified" and state["verified"] is True
     assert state["author_calls"] == 1 and len(state["attempts"]) == 1 and state["best"] == 0
-    assert nodes_run(events) == ["load_context", "planner", "sql_author", "validator", "sqlcheck", "executor",
+    assert nodes_run(events) == ["router", "load_context", "planner", "sql_author", "validator", "sqlcheck", "executor",
                                  "rowcheck", "verifier", "finalize"]
     assert llm.agents() == ["planner", "sql_author", "verifier"]
     # the chart under every status filter set, then the drilldown under the same sets
@@ -138,12 +138,13 @@ def test_the_author_gets_the_schema_spec_parameters_test_runs_and_layout(cfg, fl
 
 # ── load_context and planner ─────────────────────────────────────────────────────────────────────────────────────
 
-def test_a_request_without_a_subject_stops_before_any_model_call(cfg, flaf, events):
-    llm = FakeLlm()
+def test_a_request_without_a_subject_stops_before_the_planner(cfg, flaf, events):
+    """No keyword: the router asks the model once (tests/test_router.py); "none" stops the run."""
+    llm = FakeLlm(router=[json.dumps({"area": "none", "why": "no subject"})])
     state = run_graph(deps(cfg, flaf, llm, FakeDb()), "show me something nice")
     assert state["stop_reason"] == "no_rules" and state["verified"] is False
-    assert routes(events) == [("load_context", "finalize")]
-    assert llm.calls == [] and "flaf" in state["error"]
+    assert routes(events) == [("router", "finalize")]
+    assert llm.agents() == ["router"] and "flaf" in state["error"]
 
 
 def test_the_planner_gets_one_retry_then_the_run_stops(cfg, flaf, events):

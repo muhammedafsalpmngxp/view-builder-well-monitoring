@@ -12,7 +12,9 @@ CLUSTER = "{CLUSTER}"
 def run(state: dict, deps: Deps) -> dict:
     cfg = deps.cfg
     try:
-        area = rules.pick_area(state.get("request", ""), state.get("area_hint", ""))
+        # the router has already chosen the subject; without it (a direct call) the old keyword pick applies
+        area = (rules.area(state["area"]) if state.get("area")
+                else rules.pick_area(state.get("request", ""), state.get("area_hint", "")))
         text = rules.rules_text(area)
     except rules.NoRules as exc:
         return {"stop_reason": "no_rules", "error": str(exc), "_summary": str(exc), "_status": "stop"}

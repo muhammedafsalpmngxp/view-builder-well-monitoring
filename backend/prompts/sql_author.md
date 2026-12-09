@@ -51,7 +51,10 @@ Also:
 
 - The parameter lines come first, exactly as the user message lists them, each on **one line**:
   `DECLARE @start_date DATE = DATEFROMPARTS(YEAR(GETDATE()), 1, 1);`. The dashboards replace the default after the
-  `=`. Defaults are worked out from today: never a fixed date.
+  `=`. Keep each default exactly as the rules give it: worked out from today, never a fixed date.
+- When the spec has a `window`, the request fixed its own dates: build the window exactly as the rules' windows
+  section says, in its own variables, and count the records in it instead of the dashboard range. The request's
+  dates never go into a parameter default.
 - Then `@as_of` and the business values, as the rules declare them. Never write a business value as a bare number
   in a condition: use its variable.
 - Then the CTEs and the one final SELECT.
@@ -84,8 +87,9 @@ lists them), then the results are checked, then a reviewer reads everything. Wri
 
 - S01: the parameter lines, bindable, on one line each. A status or tile query has no `@mode` and does not read
   `fn_GetPeriods`.
-- S02: no fixed-date defaults.
-- S03: `@as_of` declared with the rules' exact expression.
+- S02: the parameter defaults exactly as the rules give them; no fixed date and no request range in a default.
+- S03: `@as_of` declared with the rules' exact expression, and today read nowhere else (only in the parameter
+  defaults and `@as_of`).
 - S04: each business value declared once, before it is used.
 - S05: the query's kind (trend, if it reads `fn_GetPeriods` or declares `@mode`) equals the spec's kind.
 - S06: `OPTION (MAXRECURSION 0)` on the query that reads `fn_GetPeriods`.
@@ -96,6 +100,8 @@ lists them), then the results are checked, then a reviewer reads everything. Wri
 - S11: text values only from the rules, the request or the data.
 - S12, S14: the chart's column names and layout.
 - S13: the drilldown's leading columns.
+- S15: when the spec has a window, its variables are declared once and used, and a fixed window holds the spec's
+  dates.
 - R03 to R05: the chart's columns, its series or categories, and every period of the range.
 - R07 to R09: every drilldown `[Parameter]` is a chart series or category, every `[Period]` is a chart label, and the
   drilldown rows equal the chart values.

@@ -256,3 +256,99 @@ def test_s04_a_new_value_of_the_spec_is_checked_like_the_rules_values(cfg, flaf,
                  "DECLARE @lead_days INT  = 90;\nDECLARE @window_days INT = 30;\nDECLARE @window_days INT = 31;")
     checks = run_static({"chart": sql}, spec, flaf, cfg.settings, corpus)
     assert status(checks, "S04") == "FAIL" and "@window_days" in results(checks, "S04")[0]["detail"]
+
+
+# ── S02 parameter defaults and S15 windows: a date range the request names is a window, never a default ─────────
+
+def test_s02_a_request_range_hidden_in_a_parameter_default(cfg, flaf, corpus, chart):
+    """DATEFROMPARTS(YEAR(GETDATE()), 2, 1) is a fixed month in disguise: the rules' defaults must stay."""
+    sql = mutate(chart, "= DATEFROMPARTS(YEAR(GETDATE()), 1, 1);", "= DATEFROMPARTS(YEAR(GETDATE()), 2, 1);")
+    checks = run(cfg, flaf, corpus, {"chart": sql})
+    assert status(checks, "S02") == "FAIL" and "@start_date" in results(checks, "S02")[0]["detail"]
+
+
+def test_s02_the_rules_defaults_pass_whatever_the_spacing(cfg, flaf, corpus, chart):
+    sql = mutate(chart, "= DATEFROMPARTS(YEAR(GETDATE()), 1, 1);", "= datefromparts( year( getdate() ),1,1 );")
+    assert status(run(cfg, flaf, corpus, {"chart": sql}), "S02") == "PASS"
+
+
+def window_spec(cfg, flaf, window):
+    spec, errors = check_spec({"kind": "trend", "measures": [{"name": n} for n in PENDING], "window": window},
+                              flaf, cfg.settings)
+    assert errors == []
+    return spec
+
+
+FIXED = ("DECLARE @window_start DATE = '2026-02-01';\n"
+         "DECLARE @window_end DATE = '2026-10-31';")
+AHEAD = ("DECLARE @window_start DATE = @as_of;\n"
+         "DECLARE @window_end DATE = DATEADD(MONTH, @lookahead_months, @as_of);")
+
+
+def test_s15_does_not_run_without_a_window(cfg, flaf, corpus, chart):
+    assert results(run(cfg, flaf, corpus, {"chart": chart}), "S15") == []
+
+
+def test_s15_a_relative_window_is_declared_and_used(cfg, flaf, corpus):
+    spec = window_spec(cfg, flaf, {"type": "ahead", "months": 4})
+    checks = run_static({"chart": good_sql("A-window-chart.sql")}, spec, flaf, cfg.settings, corpus)
+    assert status(checks, "S15") == "PASS"
+
+
+def test_s15_a_fixed_window_with_the_spec_dates(cfg, flaf, corpus):
+    spec = window_spec(cfg, flaf, {"type": "fixed", "start": "2026-02-01", "end": "2026-10-31"})
+    sql = mutate(good_sql("A-window-chart.sql"), AHEAD, FIXED)
+    checks = run_static({"chart": sql}, spec, flaf, cfg.settings, corpus)
+    assert status(checks, "S15") == "PASS"
+    assert [c for c in checks if c["status"] != "PASS"] == []
+
+
+def test_s15_a_fixed_window_with_other_dates(cfg, flaf, corpus):
+    spec = window_spec(cfg, flaf, {"type": "fixed", "start": "2026-02-01", "end": "2026-11-30"})
+    sql = mutate(good_sql("A-window-chart.sql"), AHEAD, FIXED)
+    checks = run_static({"chart": sql}, spec, flaf, cfg.settings, corpus)
+    assert status(checks, "S15") == "FAIL" and "2026-11-30" in results(checks, "S15")[0]["detail"]
+
+
+def test_s15_a_window_that_is_not_built(cfg, flaf, corpus, chart):
+    """The request's range went nowhere: the query reads only the dashboard range."""
+    spec = window_spec(cfg, flaf, {"type": "fixed", "start": "2026-02-01", "end": "2026-10-31"})
+    checks = run_static({"chart": chart}, spec, flaf, cfg.settings, corpus)
+    assert status(checks, "S15") == "FAIL" and "@window_start" in results(checks, "S15")[0]["detail"]
+
+
+def test_s15_a_window_declared_but_never_used(cfg, flaf, corpus, chart):
+    spec = window_spec(cfg, flaf, {"type": "fixed", "start": "2026-02-01", "end": "2026-10-31"})
+    sql = mutate(chart, "DECLARE @lead_days INT  = 90;", "DECLARE @lead_days INT  = 90;\n" + FIXED)
+    checks = run_static({"chart": sql}, spec, flaf, cfg.settings, corpus)
+    assert status(checks, "S15") == "FAIL" and "never used" in results(checks, "S15")[0]["detail"]
+
+
+def test_s15_a_month_without_a_year_is_in_the_year_of_the_as_of_date(cfg, flaf, corpus):
+    spec = window_spec(cfg, flaf, {"type": "fixed", "start": "02-01", "end": "10-31"})
+    good = ("DECLARE @window_start DATE = DATEFROMPARTS(YEAR(@as_of), 2, 1);\n"
+            "DECLARE @window_end DATE = EOMONTH(DATEFROMPARTS(YEAR(@as_of), 10, 1));")
+    sql = mutate(good_sql("A-window-chart.sql"), AHEAD, good)
+    assert status(run_static({"chart": sql}, spec, flaf, cfg.settings, corpus), "S15") == "PASS"
+    sql = mutate(good_sql("A-window-chart.sql"), AHEAD, FIXED)
+    assert status(run_static({"chart": sql}, spec, flaf, cfg.settings, corpus), "S15") == "FAIL"
+
+
+def test_s15_a_window_up_to_the_as_of_date(cfg, flaf, corpus):
+    spec = window_spec(cfg, flaf, {"type": "fixed", "start": "2026-03-01", "end": "as_of"})
+    good = "DECLARE @window_start DATE = '2026-03-01';\nDECLARE @window_end DATE = @as_of;"
+    sql = mutate(good_sql("A-window-chart.sql"), AHEAD, good)
+    assert status(run_static({"chart": sql}, spec, flaf, cfg.settings, corpus), "S15") == "PASS"
+
+
+def test_s03_today_read_outside_the_parameters_and_as_of(cfg, flaf, corpus, chart):
+    """A second 'today' (a made-up @window_as_of) escapes the dashboard's as-of date: today is read only in the
+    parameter defaults and in @as_of."""
+    sql = mutate(chart, "DECLARE @lead_days INT  = 90;",
+                 "DECLARE @lead_days INT  = 90;\n"
+                 "DECLARE @window_as_of DATE = CAST(SYSDATETIME() AS DATE);")
+    checks = run(cfg, flaf, corpus, {"chart": sql})
+    assert status(checks, "S03") == "FAIL" and "SYSDATETIME" in results(checks, "S03")[0]["detail"]
+    sql = mutate(chart, "DECLARE @lead_days INT  = 90;",
+                 "DECLARE @lead_days INT  = 90;\nDECLARE @cut DATE = CAST(GETDATE() AS DATE);")
+    assert status(run(cfg, flaf, corpus, {"chart": sql}), "S03") == "FAIL"

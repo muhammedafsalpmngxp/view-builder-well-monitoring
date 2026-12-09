@@ -25,7 +25,7 @@ def run(state: dict, deps: Deps) -> dict:
     for _ in range(1 + cfg.settings.budget.planner_retries):
         reply = deps.llm.chat("planner", system, user, history=history or None)
         try:
-            spec, errors = check_spec(parse_json(reply.text), area, cfg.settings, limit)
+            spec, errors = check_spec(parse_json(reply.text), area, cfg.settings, limit, request=state["request"])
         except ParseError as exc:
             spec, errors = None, [f"The reply is not one JSON object: {exc}."]
         if spec is not None:

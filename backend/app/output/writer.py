@@ -11,6 +11,14 @@ from app.graph.nodes._common import all_checks, answer_queries, ordered, refused
 FILES = {"chart": "chart.sql", "drilldown": "drilldown.sql", "sc_drilldown": "sc_drilldown.sql"}
 
 
+def window_text(w: dict) -> str:
+    """'fixed 2026-02-01 to 2026-10-31', 'back 6 months', ..."""
+    if w.get("type") == "fixed":
+        return f"fixed {w.get('start')} to {w.get('end')}"
+    n, unit = (w.get("months"), "months") if w.get("months") is not None else (w.get("days"), "days")
+    return f"{w.get('type')} {n} {unit}"
+
+
 def _attempt_summary(a: dict) -> dict[str, Any]:
     review = a.get("review") or {}
     return {"n": a.get("n"), "parse_error": a.get("parse_error", ""), "checks": counts(all_checks(a)),
@@ -60,6 +68,8 @@ def report(state: dict, rows: int = 10) -> str:
         lines += ["", "## Spec", "", f"- kind: {spec.get('kind')} · period mode: {spec.get('periodMode') or '-'}",
                   "- measures: " + "; ".join(x.get("name", "") for x in spec.get("measures", [])),
                   f"- outputs: {', '.join(spec.get('outputs', []))}"]
+        if spec.get("window"):
+            lines.append(f"- window: {window_text(spec['window'])}")
         lines += [f"- {a}" for a in spec.get("assumptions", [])]
     for a in attempts:
         lines += ["", f"## Attempt {a.get('n')}" + ("  (chosen)" if a is chosen else ""), ""]

@@ -36,6 +36,11 @@ class LlmSettings(BaseModel):
     agents: dict[str, AgentLlm] = {}
 
 
+class Router(BaseModel):
+    use_llm: bool = True               # no keyword (or a tie): one small model call picks the subject
+    reformat: int = 1                  # retries after an unreadable reply or a subject that does not exist
+
+
 class Budget(BaseModel):
     max_author_calls: int = 4          # the first attempt plus repairs after failed code checks
     max_verifier_repairs: int = 2      # extra author calls kept for the verifier's "fix"
@@ -132,6 +137,7 @@ class Settings(BaseModel):
     output: dict[str, str] = {"dir": "out"}
     logging: Logging = Logging()
     ui: Ui = Ui()
+    router: Router = Router()
 
 
 # ── allowlist.yaml ───────────────────────────────────────────────────────────────────────────────────────────────

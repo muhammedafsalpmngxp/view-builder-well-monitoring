@@ -8,9 +8,16 @@ llm:
   # Every agent uses the one model in .env (SVB_LLM_MODEL).
   # json: ask for a JSON object; reasoning_effort: blank = not sent
   agents:
+    router:     {json: true,  reasoning_effort: low}
     planner:    {json: true,  reasoning_effort: medium}
     sql_author: {json: false, reasoning_effort: high}
     verifier:   {json: true,  reasoning_effort: high}
+
+# Which subject (domain/index.yaml) a request is about: the caller's choice, else the request's keywords, else (when
+# use_llm) one small model call that may only pick a listed subject or "none".
+router:
+  use_llm: true
+  reformat: 1                 # retries after an unreadable reply or a subject that does not exist
 
 budget:                       # SVB_MAX_AUTHOR_CALLS / SVB_MAX_VERIFIER_REPAIRS in .env override the first two
   max_author_calls: 4         # the first attempt plus repairs after a code check failed (validator, sqlcheck, a

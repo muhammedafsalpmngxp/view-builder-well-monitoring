@@ -17,10 +17,10 @@ with the reasons.
 ## How it works
 
 ```
-load_context ─► planner ─► sql_author ─► validator ─► sqlcheck ─► executor ─► rowcheck ─► verifier ─► finalize
-   (code)        (LLM)        (LLM)        (code)       (code)       (code)      (code)      (LLM)       (code)
-                                ▲                                                                        │
-                                └──── any FAIL, database error or verifier "fix": back to the author ─────┘
+router ─► load_context ─► planner ─► sql_author ─► validator ─► sqlcheck ─► executor ─► rowcheck ─► verifier ─► finalize
+(code,       (code)        (LLM)        (LLM)        (code)       (code)       (code)      (code)      (LLM)       (code)
+ LLM only                                 ▲                                                                        │
+ if needed)                               └──── any FAIL, database error or verifier "fix": back to the author ─────┘
 ```
 
 **Two retry budgets** (settings `budget`): failed code checks, a database error and an unreadable reply share
@@ -33,11 +33,12 @@ attempt fails an earlier check). Sending the same SQL again ends the run, **exce
 
 | Node | What it does |
 |---|---|
-| `load_context` | Picks the subject from the request, loads its rules file and the cached table structure and values |
+| `router` | Picks the subject (`domain/index.yaml` area): `--area` / the API's `area` if given, else the request's keywords (no model call), else one small model call that may only answer a listed subject or `none` (settings `router`). Code checks the answer; `none` stops the run |
+| `load_context` | Loads the chosen subject's rules file and the cached table structure and values |
 | `planner` | Turns the request into a spec: kind (trend / status / tile), measures, period mode, outputs, assumptions |
 | `sql_author` | Writes the queries from the rules, the schema and the spec |
 | `validator` | **Safety:** two independent checks (statement shapes on tokens, and the sqlglot syntax tree). Only `SET NOCOUNT ON`, `DECLARE` and one final `SELECT` / `WITH … SELECT` on the subject's tables |
-| `sqlcheck` | Business-rule checks S01–S14 (parameters, `@as_of`, `TRY_CAST` dates, cluster/plant filter, names, …) |
+| `sqlcheck` | Business-rule checks S01–S15 (parameters and their defaults, `@as_of`, `TRY_CAST` dates, cluster/plant filter, names, the request's date window, …) |
 | `executor` | Runs each query read-only under the test filter sets (default, total, last year, one cluster). The exact text sent is validated again first |
 | `rowcheck` | Checks R01–R15 on the real rows (periods, series names, drilldown counts equal chart values, …) |
 | `verifier` | Judges the SQL and the rows against the rules and the request |
@@ -46,6 +47,23 @@ attempt fails an earlier check). Sending the same SQL again ends the run, **exce
 The database connection is opened read-only (`ApplicationIntent=ReadOnly`, `autocommit=False`) and is always rolled
 back and closed. Columns of SQL Server's `datetimeoffset` type (for example `core.engineering_task_plan.actual_end`),
 which pyodbc cannot read on its own, are decoded to text with their offset.
+
+**Date ranges in a request.** The dashboard's `@start_date` / `@end_date` always keep the rules' defaults (the
+dashboard replaces them with the user's filter). A range the request itself names becomes a **window** in the spec
+and in the SQL (`@window_start` / `@window_end`, rules §7.11):
+
+| Request says | Spec `window` | SQL |
+|---|---|---|
+| "last 6 months" | `{"type": "back", "months": 6}` | current month and the 5 whole months before it, to `@as_of` |
+| "next 4 months", "past 30 days" | `ahead` / `back` with `months` or `days` | counted from `@as_of` |
+| "from Feb 2026 to Oct 2026", "Q2 2026", "in 2025" | `{"type": "fixed", "start": "2026-02-01", "end": "2026-10-31"}` | the literal dates |
+| "from March to June" (no year) | `fixed`, `"03-01"` to `"06-30"` | `DATEFROMPARTS(YEAR(@as_of), 3, 1)` … the year of `@as_of` |
+| "since August 2026" | `fixed`, `"2026-08-01"` to `"as_of"` | `'2026-08-01'` to `@as_of` |
+
+Code holds every step to it: the spec check refuses a window that cannot be built or a year the request does not
+name; S02 fails a parameter default other than the rules' (`parameter_defaults` in `index.yaml`); S03 fails a "today"
+read outside the defaults and `@as_of`; S15 checks the window variables (`window` in `index.yaml`) are declared, used,
+and hold the spec's dates.
 
 ---
 
@@ -131,7 +149,7 @@ short form `sqlviewbuilder <command>` works too.
 | Command | What it does |
 |---|---|
 | `build "<request>"` | Runs the agents and writes `backend/out/<run-id>/`. Exit code 0 = VERIFIED, 1 = NOT VERIFIED |
-| `build "<request>" --area flaf` | Names the subject instead of guessing it from the request |
+| `build "<request>" --area flaf` | Names the subject instead of letting the router pick it |
 | `build "<request>" --outputs chart,drilldown,sc_drilldown` | Chooses the queries (chart and drilldown are always written) |
 | `build "<request>" --no-run` | Stops after the static checks: nothing is sent to the database |
 | `cache build [--area flaf]` | Rebuilds the cache of table structure and values |
@@ -220,11 +238,11 @@ backend/
     graph/
       build.py, state.py           the LangGraph pipeline and its state
       prompts.py, spec.py          prompt loading; the planner's spec
-      nodes/                       load_context, planner, sql_author, validator, sqlcheck, executor, rowcheck,
+      nodes/                       router, load_context, planner, sql_author, validator, sqlcheck, executor, rowcheck,
                                    verifier, finalize (shared helpers in _common.py)
     api/main.py                    the web server (FastAPI + server-sent events)
     safety/                        the validator (tokens + sqlglot tree)
-    checks/static.py, checks/rows.py   S01-S14 and R01-R15
+    checks/static.py, checks/rows.py   S01-S15 and R01-R15
     cache/                         the structure and values cache
     db/connection.py               read-only SQL Server access
     output/                        reply parsing, out/<run-id>/ writer
@@ -240,7 +258,8 @@ docs/
 
 ### Adding a subject
 
-No code change: add `backend/domain/areas/<subject>.md` and an entry in `backend/domain/index.yaml` (keywords, files, tables,
+No code change: add `backend/domain/areas/<subject>.md` and an entry in `backend/domain/index.yaml` (keywords, a one-line
+`description` for the router, files, tables,
 parameters, values, date and id columns, filter markers), then run `cache build --area <subject>`.
 
 ---
@@ -262,7 +281,7 @@ with `$env:SVB_LIVE_TESTS = "1"`.
 | `doctor`: LLM or database settings FAIL | Fill `backend/.env` (see above) |
 | `Data source name not found` / driver error | Install ODBC Driver 18, or set `SVB_DB_DRIVER` to the installed one |
 | Certificate error on connect | `SVB_DB_TRUST_SERVER_CERTIFICATE=yes` |
-| `The request names no subject` | Use a subject keyword (e.g. *FLAF*) or `--area flaf` |
+| `The request names no subject` | The router (keywords, then the model) found none: use a subject keyword (e.g. *FLAF*), `--area flaf`, or add a `description:` to the subject in `index.yaml` |
 | A model rejects `temperature` / `reasoning_effort` | Nothing to do: the client drops it and retries automatically |
 | NOT VERIFIED | Read `backend/out/<run-id>/report.md`; fix prompts or rules first, code last |
 | `/api/...` answers 401 | `SVB_API_KEY` is set: send it as `X-API-Key` (the page asks for it) |

@@ -30,9 +30,16 @@ class SyncEntry(BaseModel):
     replace_text: list[TextChange] = []
 
 
+class WindowNames(BaseModel):
+    """The variables that hold a window's first and last date, without the @."""
+    start: str = ""
+    end: str = ""
+
+
 class Area(BaseModel):
     name: str = ""
     title: str = ""
+    description: str = ""               # one line on what the subject covers: the router's model reads it
     keywords: list[str] = []
     files: list[str] = []
     sync: list[SyncEntry] = []
@@ -50,6 +57,10 @@ class Area(BaseModel):
     # then ranks the clusters by the records that use them and the one-cluster test run takes the first
     cluster_key: str = ""
     cluster_used_in: str = ""
+    # optional: the defaults the rules give dashboard parameters (S02 holds the queries to them, whitespace and case
+    # ignored), and the variables a window the request fixes is built in (S15). Empty = not checked.
+    parameter_defaults: dict[str, str] = {}
+    window: WindowNames = WindowNames()
 
     @property
     def table_set(self) -> set[str]:
@@ -99,18 +110,30 @@ def area(name: str) -> Area:
 _WORD = re.compile(r"[A-Za-z0-9_']+")
 
 
-def pick_area(request: str, hint: str = "") -> Area:
-    """The area named by ``hint``, else the one area whose keywords the request uses most. No match or a tie
-    raises NoRules: the tool never writes SQL without rules."""
-    if hint:
-        return area(hint.strip().lower())
+def keyword_winners(request: str) -> list[str]:
+    """The areas whose keywords the request uses most (whole words, any case): one name, several on a tie, or none."""
     words = [w.lower().strip("'") for w in _WORD.findall(request or "")]
     scores: dict[str, int] = {}
     for name, a in index().areas.items():
         keys = {k.lower() for k in a.keywords}
         scores[name] = sum(1 for w in words if w in keys)
     best = max(scores.values(), default=0)
-    winners = [n for n, s in scores.items() if s == best and s > 0]
+    return [n for n, s in scores.items() if s == best and s > 0]
+
+
+def subjects_text(names: list[str] | None = None) -> str:
+    """One line per area (name, title, description): what the router's model chooses from."""
+    areas = index().areas
+    return "\n".join(f"- {n}: {areas[n].title}" + (f". {areas[n].description}" if areas[n].description else "")
+                     for n in (names or sorted(areas)))
+
+
+def pick_area(request: str, hint: str = "") -> Area:
+    """The area named by ``hint``, else the one area whose keywords the request uses most. No match or a tie
+    raises NoRules: the tool never writes SQL without rules."""
+    if hint:
+        return area(hint.strip().lower())
+    winners = keyword_winners(request)
     if len(winners) != 1:
         names = ", ".join(f"{n} ({index().areas[n].title})" for n in sorted(index().areas))
         why = "names no subject" if not winners else "matches several subjects: " + ", ".join(winners)

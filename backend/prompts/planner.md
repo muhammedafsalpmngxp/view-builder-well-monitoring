@@ -58,7 +58,7 @@ Reply with **one JSON object and nothing else**: no markdown, no code fences, no
   "chartType": "column | bar | stacked | grouped | pie | donut | multiline | line | combo | tile",
   "periodMode": "weekly | monthly | quarterly | yearly | total, for a trend; empty for status and tile",
   "cumulative": false,
-  "window": null,
+  "window": null or {"type": "back | ahead | fixed", ...},
   "population": "one sentence: the records and the condition they all share",
   "measures": [
     {"name": "exact series, figure or Value name", "rule": "the condition, in the rules' facts",
@@ -78,8 +78,15 @@ What each key means:
 - `periodMode`: for a trend, `monthly` unless the request asks for another. Empty for status and tile.
 - `cumulative`: true when each period counts everything from the start of the range to the end of that period
   ("cumulative", "running total", "year to date trend").
-- `window`: `null`, or `{"anchor": "as_of", "direction": "ahead" | "back", "months": n}` when the request asks for a
-  window counted from today (for example "next 4 months") instead of the dashboard's date range.
+- `window`: `null` when the dashboard's date range stands. When the request fixes its own dates, one of:
+  - `{"type": "back" | "ahead", "months": n}` or `{"type": "back" | "ahead", "days": n}`: counted from today
+    ("last 6 months", "next 4 months", "past 30 days");
+  - `{"type": "fixed", "start": "...", "end": "..."}`: calendar dates the request names ("from Feb 2026 to Oct 2026",
+    "Q2 2026", "in 2025", "since March 2026"). Each end is `YYYY-MM-DD`, `MM-DD` when the request gives no year, or
+    `as_of` for today. Work out the first and the last day as the rules' windows section says (a month runs to its
+    last day).
+  Follow the rules for what each phrase means. Never put the request's dates in `values` or in the dashboard
+  parameters.
 - `measures`:
   - trend: one per series, in display order, Plan before Actual;
   - tile: one per figure;

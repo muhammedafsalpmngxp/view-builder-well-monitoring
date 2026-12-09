@@ -65,3 +65,67 @@ def test_a_new_value_the_rules_call_for_is_accepted_but_not_a_dashboard_paramete
     for bad in ("start_date", "as_of", "Cluster", "1st", "a-b"):
         _s, errors = check_spec(_spec(values={bad: 1}), flaf, cfg.settings)
         assert any(bad in e for e in errors), bad
+
+
+# ── windows: a date range the request fixes instead of the dashboard range ───────────────────────────────────────
+
+def test_a_fixed_calendar_window_is_kept(cfg, flaf):
+    spec, errors = check_spec(_spec(window={"type": "fixed", "start": "2026-02-01", "end": "2026-10-31"}), flaf,
+                              cfg.settings)
+    assert errors == []
+    assert (spec.window.type, spec.window.start, spec.window.end) == ("fixed", "2026-02-01", "2026-10-31")
+
+
+def test_a_fixed_window_may_leave_out_the_year_or_end_at_the_as_of_date(cfg, flaf):
+    for start, end in (("02-01", "10-31"), ("2026-03-01", "as_of"), ("as_of", "2027-03-31")):
+        spec, errors = check_spec(_spec(window={"type": "fixed", "start": start, "end": end}), flaf, cfg.settings)
+        assert errors == [], (start, end)
+
+
+def test_a_relative_window_counts_months_or_days(cfg, flaf):
+    for window in ({"type": "back", "months": 6}, {"type": "back", "days": 30}, {"type": "ahead", "months": 4}):
+        spec, errors = check_spec(_spec(window=window), flaf, cfg.settings)
+        assert errors == [] and spec.window.type == window["type"], window
+
+
+def test_the_older_window_shape_is_read(cfg, flaf):
+    spec, errors = check_spec(_spec(window={"anchor": "as_of", "direction": "Back", "months": 3}), flaf, cfg.settings)
+    assert errors == [] and (spec.window.type, spec.window.months) == ("back", 3)
+
+
+def test_no_window_is_none(cfg, flaf):
+    for window in (None, {}):
+        spec, errors = check_spec(_spec(window=window), flaf, cfg.settings)
+        assert errors == [] and spec.window is None
+
+
+def test_a_window_that_cannot_be_built_is_refused(cfg, flaf):
+    bad = [
+        {"type": "sideways", "months": 2},
+        {"type": "back"},
+        {"type": "back", "months": 0},
+        {"type": "back", "months": 3, "days": 10},
+        {"type": "fixed", "start": "2026-02-01"},
+        {"type": "fixed", "start": "Feb 2026", "end": "2026-10-31"},
+        {"type": "fixed", "start": "2026-02-30", "end": "2026-10-31"},
+        {"type": "fixed", "start": "2026-11-01", "end": "2026-02-28"},
+        {"type": "fixed", "start": "11-01", "end": "02-28"},
+        {"type": "fixed", "start": "as_of", "end": "as_of"},
+    ]
+    for window in bad:
+        spec, errors = check_spec(_spec(window=window), flaf, cfg.settings)
+        assert spec is None and any(e.startswith("window") for e in errors), window
+
+
+def test_a_fixed_window_uses_only_years_the_request_names(cfg, flaf):
+    """'March to June' names no year: the spec writes 03-01 / 06-30 (the year of the as-of date), never a year the
+    planner guessed, which would go stale next year."""
+    window = {"type": "fixed", "start": "2026-03-01", "end": "2026-06-30"}
+    spec, errors = check_spec(_spec(window=window), flaf, cfg.settings, request="FLAFs issued from March to June")
+    assert spec is None and any("2026" in e and "MM-DD" in e for e in errors)
+    for request in ("FLAFs issued from March 2026 to June 2026", "issued Mar-2026 to Jun-2026"):
+        spec, errors = check_spec(_spec(window=window), flaf, cfg.settings, request=request)
+        assert errors == [], request
+    spec, errors = check_spec(_spec(window={"type": "fixed", "start": "03-01", "end": "06-30"}), flaf, cfg.settings,
+                              request="FLAFs issued from March to June")
+    assert errors == []

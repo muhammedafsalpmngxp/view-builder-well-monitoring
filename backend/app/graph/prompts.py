@@ -9,7 +9,7 @@ import yaml
 
 from app.config import get_config
 
-SYSTEM_FILES = ("planner", "sql_author", "verifier")
+SYSTEM_FILES = ("router", "planner", "sql_author", "verifier")
 #: The placeholders each message template must have, exactly.
 MESSAGES: dict[str, set[str]] = {
     "planner_request": {"REQUEST", "AREA", "OUTPUTS", "PARAMETERS", "SCHEMA"},
@@ -21,6 +21,8 @@ MESSAGES: dict[str, set[str]] = {
     "verifier_request": {"REQUEST", "SPEC", "QUERIES", "CHECKS", "RESULTS", "NOTES"},
     "reformat_json": {"ERROR"},
     "verifier_unclear": set(),
+    "router_request": {"REQUEST", "SUBJECTS"},
+    "router_retry": {"ERROR", "SUBJECTS"},
 }
 _PLACEHOLDER = re.compile(r"\{([A-Z][A-Z0-9_]*)\}")
 RULES_HEADING = "\n\n---\n\n# BUSINESS RULES\n\nThe rules below decide the business logic. Follow them exactly.\n\n"
@@ -63,6 +65,11 @@ def check() -> None:
 def system(name: str, rules_text: str) -> str:
     """A system prompt: the prompt file, then the business rules."""
     return _load()[0][name].rstrip() + RULES_HEADING + rules_text.strip() + "\n"
+
+
+def plain(name: str) -> str:
+    """A system prompt without business rules (the router chooses the rules, so it reads none)."""
+    return _load()[0][name].rstrip() + "\n"
 
 
 def message(key: str, **values: object) -> str:

@@ -4,6 +4,8 @@ database: AlTasnimBI
 areas:
   flaf:
     title: FLAF (flowline document) charts
+    # one line for the router's model, used only when the request has no keyword
+    description: "Flowline documents (FLAF) of wells: issue dates, required dates, lead time before rig on, pending, delayed or issued FLAFs, by cluster or plant"
     # whole words, any case, matched against the request to pick the area
     keywords: [flaf, flafs]
     # the rules files the agents read, in order (relative to domain/)
@@ -114,6 +116,33 @@ areas:
             replace: |-
               8. **Periods:** they come from `fn_GetPeriods`, cut to the range or the window, and empty periods are kept. Each
                  ends at its own `period_end`, never at the next period's start. A month look-back starts on the 1st (§7.11).
+          # a date range the request names ("from Feb 2026 to Oct 2026", "Q2 2026", "since March 2026") is a fixed
+          # window, never a parameter default; S02 and S15 check it (2026-12-09)
+          - find: "A window is a date range the request fixes from `@as_of` instead of the dashboard range:"
+            replace: "A window is a date range the request fixes instead of the dashboard range, counted from `@as_of` or named in calendar dates:"
+          - find: |-
+              - **Look-back in days** ("last 30 days"): `@window_start = DATEADD(DAY, -@window_days, @as_of)`, `@window_end = @as_of`.
+            replace: |-
+              - **Look-back in days** ("last 30 days"): `@window_start = DATEADD(DAY, -@window_days, @as_of)`, `@window_end = @as_of`.
+              - **Fixed** (the request names calendar dates, months, quarters or years: "from Feb 2026 to Oct 2026", "between
+                1 Mar 2026 and 15 Jun 2026", "Q2 2026", "first half of 2026", "in 2025", "since March 2026"):
+                - Declare the first and the last day as date literals:
+                  `DECLARE @window_start DATE = '2026-02-01';` and `DECLARE @window_end DATE = '2026-10-31';`.
+                - A month runs from its 1st to its last day: "Feb 2026 to Oct 2026" is `'2026-02-01'` to `'2026-10-31'`. A
+                  quarter, a half or a year runs from the 1st of its first month to the last day of its last month.
+                - A month or a date named without a year is in the year of `@as_of`:
+                  `DECLARE @window_start DATE = DATEFROMPARTS(YEAR(@as_of), 2, 1);` and
+                  `DECLARE @window_end DATE = EOMONTH(DATEFROMPARTS(YEAR(@as_of), 10, 1));`.
+                - A range with a start only ("since March 2026", "from 1 Mar 2026") ends at `@as_of`:
+                  `DECLARE @window_end DATE = @as_of;`.
+                - The window is used as written, also when it ends after `@as_of`: its later periods are kept, with no
+                  actuals yet.
+                - These dates go only in the window. The dashboard parameters keep the defaults of §8.2.
+          - find: "- Never give a fixed date as a default."
+            replace: |-
+              - Never give a fixed date as a default.
+              - Keep the defaults above exactly as written. A date range the request names is a window (§7.11), never a
+                default: not `'2026-02-01'`, not `DATEFROMPARTS(YEAR(GETDATE()), 2, 1)`.
     tables:
       - well.well_master
       - ref.cluster
@@ -131,6 +160,13 @@ areas:
       common: {start_date: DATE, end_date: DATE, cluster: NVARCHAR(500), plant: NVARCHAR(500)}
       trend: {mode: VARCHAR(10)}
       sc: {selected_period: NVARCHAR(50)}
+    # the defaults the rules give the dashboard date parameters (§8.2). A date range the request names is a window,
+    # never a default: S02 fails a query whose default differs (whitespace and case ignored)
+    parameter_defaults:
+      start_date: "DATEFROMPARTS(YEAR(GETDATE()), 1, 1)"
+      end_date: "CAST(GETDATE() AS DATE)"
+    # the variables a window the request fixes is built in (§7.11): S15 checks them when the spec has a window
+    window: {start: window_start, end: window_end}
     # business values the rules declare as variables
     values: [lead_days, flowline_lead_days, critical_window_days, action_days, lookahead_months]
     # id columns that are text and must never be cast to a number

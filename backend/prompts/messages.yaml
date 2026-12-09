@@ -86,3 +86,18 @@ verifier_unclear: |
   Your verdict is "fix" but no issue is high or medium, so there is nothing the author must change.
   Reply again with one JSON object: "pass" if the queries are right (low issues may stay), or "fix" with every
   issue that must be fixed marked high or medium.
+
+router_request: |
+  REQUEST:
+  {REQUEST}
+
+  SUBJECTS:
+  {SUBJECTS}
+
+  Reply with one JSON object: {"area": "<a subject name from the list, or none>", "why": "<one short sentence>"}.
+
+router_retry: |
+  Your reply could not be used: {ERROR}
+  Choose only a name from this list, or "none":
+  {SUBJECTS}
+  Reply again with one JSON object and nothing else.

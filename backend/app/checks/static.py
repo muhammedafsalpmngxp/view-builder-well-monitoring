@@ -1,4 +1,4 @@
-"""S01-S14: the business-shape checks a program can make before anything runs (design 8.5).
+"""S01-S15: the business-shape checks a program can make before anything runs (design 8.5).
 
 Each check is a small function (queries, ctx) -> list of check dicts. FAIL goes back to the author, WARN goes on to
 the verifier.
@@ -16,7 +16,7 @@ from app.config import Settings
 from app.rules import Area
 from app.safety import ast_check, params
 from app.safety.tokens import ScriptError, tokenize
-from app.graph.spec import Spec
+from app.graph.spec import AS_OF, Spec, window_end_kind
 
 _NUMBER_TYPES = {"INT", "BIGINT", "SMALLINT", "TINYINT", "DECIMAL", "NUMERIC", "FLOAT", "REAL", "MONEY",
                  "SMALLMONEY", "DOUBLE", "BIT"}
@@ -78,13 +78,26 @@ def s01_parameters(queries: dict[str, str], ctx: Ctx) -> list[dict]:
     return out
 
 
+def _same_expr(a: str, b: str) -> bool:
+    return re.sub(r"\s+", "", a or "").lower() == re.sub(r"\s+", "", b or "").lower()
+
+
 def s02_no_fixed_dates(queries: dict[str, str], ctx: Ctx) -> list[dict]:
+    """Defaults worked out from today, and the rules' own defaults where the rules give them: a date range the
+    request names belongs in a window (S15), never in a default such as DATEFROMPARTS(YEAR(GETDATE()), 2, 1)."""
     out = []
     for q, sql in queries.items():
-        fixed = [f"@{n} = {params.default_of(sql, n)}" for n in ctx.area.params_for("trend", sc=True)
-                 if params.is_fixed_date(params.default_of(sql, n))]
-        out.append(check("S02", q, FAIL if fixed else PASS, "defaults worked out from today",
-                         ("fixed dates: " + ", ".join(fixed)) if fixed else ""))
+        problems = [f"fixed date @{n} = {params.default_of(sql, n)}" for n in ctx.area.params_for("trend", sc=True)
+                    if params.is_fixed_date(params.default_of(sql, n))]
+        for n, want in ctx.area.parameter_defaults.items():
+            have = params.default_of(sql, n)
+            if have is not None and not params.is_fixed_date(have) and not _same_expr(have, want):
+                problems.append(f"@{n} = {have}: keep the rules' default {want}")
+        if problems and ctx.area.window.start:
+            problems.append("a date range the request names is a window "
+                            f"(@{ctx.area.window.start} / @{ctx.area.window.end}), never a parameter default")
+        out.append(check("S02", q, FAIL if problems else PASS, "parameter defaults as the rules give them",
+                         "; ".join(problems)))
     return out
 
 
@@ -101,9 +114,25 @@ def s03_as_of(queries: dict[str, str], ctx: Ctx) -> list[dict]:
             out.append(check("S03", q, FAIL, "@as_of", f"must be exactly: {ctx.area.as_of}; it is: {have}"))
         elif params.declare_count(sql, "as_of") != 1:
             out.append(check("S03", q, FAIL, "@as_of", "declare it once"))
+        elif today := _today_outside_as_of(sql, ctx):
+            out.append(check("S03", q, FAIL, "@as_of",
+                             f"{', '.join(today)} is read outside the parameter defaults and @as_of: every 'today' is "
+                             f"@as_of, which follows the dashboard's end date"))
         else:
             out.append(check("S03", q, PASS, "@as_of"))
     return out
+
+
+#: SQL Server's functions that read the clock
+_TODAY = re.compile(r"\b(GETDATE|GETUTCDATE|SYSDATETIME|SYSUTCDATETIME|SYSDATETIMEOFFSET|CURRENT_TIMESTAMP)\b", re.I)
+
+
+def _today_outside_as_of(sql: str, ctx: Ctx) -> list[str]:
+    """The clock functions read anywhere but in the dashboard parameters' defaults and in @as_of."""
+    text = code_text(sql)
+    for name in [*ctx.area.params_for("trend", sc=True), "as_of"]:
+        text = re.sub(rf"DECLARE\s+@{re.escape(name)}\b[^;]*;", " ", text, flags=re.I)
+    return sorted({m.upper() for m in _TODAY.findall(text)})
 
 
 def s04_values(queries: dict[str, str], ctx: Ctx) -> list[dict]:
@@ -404,10 +433,58 @@ def s14_chart_layout(queries: dict[str, str], ctx: Ctx) -> list[dict]:
     return [check("S14", "chart", PASS if ok else FAIL, "chart layout", detail)]
 
 
+# ── S15: the window ──────────────────────────────────────────────────────────────────────────────────────────────
+
+_ISO_IN_TEXT = re.compile(r"'(\d{4})-?(\d{2})-?(\d{2})'")
+
+
+def _window_problem(sql: str, name: str, want: str) -> str:
+    """What is wrong with the default of the window variable @name for the spec's fixed end ``want``."""
+    have = params.default_of(sql, name) or ""
+    kind = window_end_kind(want)
+    if kind == AS_OF:
+        return "" if _same_expr(have, "@" + AS_OF) else f"@{name} must be @{AS_OF}; it is {have}"
+    if kind == "month_day":
+        # a date named without a year: the year of the as-of date, never a year of its own
+        ok = ("@" + AS_OF) in have.lower() and not _ISO_IN_TEXT.search(have)
+        return "" if ok else (f"@{name} is {want} in the year of @{AS_OF} (for example "
+                              f"DATEFROMPARTS(YEAR(@{AS_OF}), m, d)); it is {have}")
+    dates = {"-".join(m) for m in _ISO_IN_TEXT.findall(have)}
+    return "" if dates == {want} else f"@{name} must be '{want}' (the spec's window); it is {have}"
+
+
+def s15_window(queries: dict[str, str], ctx: Ctx) -> list[dict]:
+    """A window the spec asks for is built: its variables declared once, read by the query, and, for a fixed
+    window, holding the spec's dates."""
+    w, names = ctx.spec.window, ctx.area.window
+    if w is None or not names.start or not names.end:
+        return []
+    out = []
+    for q, sql in queries.items():
+        text = code_text(sql)
+        problems = []
+        for name, end in ((names.start, w.start), (names.end, w.end)):
+            n = params.declare_count(sql, name)
+            if n != 1:
+                problems.append(f"declare @{name} once (DECLARE @{name} DATE = ...;); it is declared {n} times"
+                                if n else f"the spec has a {w.type} window: declare @{name} (DECLARE @{name} DATE = "
+                                          f"...;) and count the records in it, as the rules' windows section says")
+                continue
+            if len(re.findall(rf"@{re.escape(name)}\b", text, re.I)) < 2:
+                problems.append(f"@{name} is declared but never used: the window must replace the dashboard range "
+                                f"in the placing condition (and in the periods of a trend)")
+            if w.type == "fixed":
+                problem = _window_problem(sql, name, end)
+                if problem:
+                    problems.append(problem)
+        out.append(check("S15", q, FAIL if problems else PASS, f"the {w.type} window", "; ".join(problems)))
+    return out
+
+
 ALL: list[Callable[[dict[str, str], Ctx], list[dict]]] = [
     s01_parameters, s02_no_fixed_dates, s03_as_of, s04_values, s05_kind, s06_maxrecursion, s07_text_ids,
     s08_filters, s09_try_cast_dates, s10_same_ctes, s11_known_values, s12_names, s13_drill_columns,
-    s14_chart_layout,
+    s14_chart_layout, s15_window,
 ]
 
 

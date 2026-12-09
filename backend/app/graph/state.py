@@ -12,8 +12,12 @@ class BuildState(TypedDict, total=False):
     outputs_limit: list[str]        # --outputs, or []
     no_run: bool
 
+    # router
+    area: str                       # "flaf": the subject (domain/index.yaml area)
+    area_source: str                # chosen (--area / API) | keywords | llm
+    area_why: str                   # the router model's one-line reason, when it chose
+
     # load_context
-    area: str                       # "flaf"
     rules_text: str                 # the area's rules files, joined
     schema_block: str               # the cache slice for the area's tables, with values (sql_author)
     schema_names: str               # the same, names only (planner)

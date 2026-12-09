@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, model_validator
 
 from app.config import Settings
 from app.rules import Area
@@ -24,13 +25,96 @@ class Measure(BaseModel):
     aggregate: str = "count_distinct"
 
 
+#: the kinds of window: counted back or ahead from the as-of date, or fixed calendar dates the request names
+WINDOW_TYPES = ("back", "ahead", "fixed")
+#: the as-of date as one end of a fixed window ("since March 2026")
+AS_OF = "as_of"
+_FULL_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_MONTH_DAY = re.compile(r"\d{2}-\d{2}")
+
+
+class Window(BaseModel):
+    """A date range the request fixes instead of the dashboard's range (the rules' windows section).
+
+    back / ahead: ``months`` or ``days`` counted from the as-of date.
+    fixed: ``start`` and ``end``, each 'YYYY-MM-DD', 'MM-DD' (a date named without a year: the year of the as-of
+    date) or 'as_of'.
+    """
+    type: str = ""
+    months: int | None = None
+    days: int | None = None
+    start: str = ""
+    end: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _older_shape(cls, raw: Any) -> Any:
+        # the first spec shape: {"anchor": "as_of", "direction": "ahead" | "back", "months": n}
+        if isinstance(raw, dict) and not raw.get("type") and raw.get("direction"):
+            raw = {k: v for k, v in raw.items() if k not in ("anchor", "direction")} | {"type": raw["direction"]}
+        return raw
+
+
+def _window_end(value: str) -> tuple[str, date | None] | None:
+    """('full' | 'month_day' | 'as_of', the date) for a fixed window's end, None when it is not one of them."""
+    value = value.strip()
+    if value.lower() == AS_OF:
+        return AS_OF, None
+    try:
+        if _FULL_DATE.fullmatch(value):
+            return "full", date.fromisoformat(value)
+        if _MONTH_DAY.fullmatch(value):
+            return "month_day", date.fromisoformat("2000-" + value)      # 2000 is a leap year: 02-29 is a date
+    except ValueError:
+        return None
+    return None
+
+
+def window_end_kind(value: str) -> str:
+    found = _window_end(value)
+    return found[0] if found else ""
+
+
+def check_window(w: Window) -> list[str]:
+    """The reasons the window cannot be built; normalizes it in place."""
+    w.type = (w.type or "").strip().lower()
+    if w.type not in WINDOW_TYPES:
+        return [f"window.type must be one of {', '.join(WINDOW_TYPES)}; got '{w.type}'."]
+    if w.type in ("back", "ahead"):
+        given = [n for n in ("months", "days") if getattr(w, n) is not None]
+        if len(given) != 1:
+            return [f"window: a '{w.type}' window gives exactly one of months or days."]
+        if getattr(w, given[0]) < 1:
+            return [f"window.{given[0]} must be 1 or more."]
+        w.start = w.end = ""
+        return []
+    w.months = w.days = None
+    errors, ends = [], []
+    for name in ("start", "end"):
+        value = getattr(w, name).strip()
+        setattr(w, name, value.lower() if value.lower() == AS_OF else value)
+        found = _window_end(value)
+        if found is None:
+            errors.append(f"window.{name} must be 'YYYY-MM-DD', 'MM-DD' (no year: the year of the as-of date) or "
+                          f"'{AS_OF}'; got '{value}'.")
+        ends.append(found)
+    if errors:
+        return errors
+    (k1, d1), (k2, d2) = ends
+    if k1 == AS_OF and k2 == AS_OF:
+        return ["window: a fixed window needs at least one date of its own."]
+    if k1 == k2 and d1 > d2:
+        return [f"window: start {w.start} is after end {w.end}. A range across a year end needs the years."]
+    return []
+
+
 class Spec(BaseModel):
     title: str = ""
     kind: str
     chartType: str = ""
     periodMode: str = ""
     cumulative: bool = False
-    window: dict[str, Any] | None = None
+    window: Window | None = None
     population: str = ""
     measures: list[Measure]
     categories: list[str] = []
@@ -52,11 +136,28 @@ class Spec(BaseModel):
         return m is not None and m.aggregate in COUNTED
 
 
-def check_spec(raw: Any, area: Area, settings: Settings, outputs_limit: list[str] | None = None
-               ) -> tuple[Spec | None, list[str]]:
-    """The spec, normalized, or None with the reasons it is not acceptable."""
+def _years_named(w: Window, request: str | None) -> list[str]:
+    """A fixed window's year must come from the request: a year the planner guessed (the current one, for 'March to
+    June') would be built into the SQL and go stale. Without the request there is nothing to compare."""
+    if request is None or w.type != "fixed":
+        return []
+    errors = []
+    for name in ("start", "end"):
+        value = getattr(w, name)
+        if window_end_kind(value) == "full" and value[:4] not in request:
+            errors.append(f"window.{name} {value}: the request names no year {value[:4]}; write 'MM-DD' "
+                          f"('{value[5:]}'), which is the year of the as-of date.")
+    return errors
+
+
+def check_spec(raw: Any, area: Area, settings: Settings, outputs_limit: list[str] | None = None,
+               request: str | None = None) -> tuple[Spec | None, list[str]]:
+    """The spec, normalized, or None with the reasons it is not acceptable. With the request, a fixed window's
+    years are checked against it."""
     if not isinstance(raw, dict):
         return None, ["The reply is not a JSON object."]
+    if isinstance(raw.get("window"), dict) and not raw["window"]:
+        raw = {**raw, "window": None}
     try:
         spec = Spec.model_validate(raw)
     except ValidationError as exc:
@@ -97,6 +198,8 @@ def check_spec(raw: Any, area: Area, settings: Settings, outputs_limit: list[str
     clash = sorted(n for n in spec.values if n.lower() in reserved and n not in bad_names)
     if clash:
         errors.append("values may not reuse a dashboard parameter: " + ", ".join(clash) + ".")
+    if spec.window is not None:
+        errors += check_window(spec.window) or _years_named(spec.window, request)
     outputs = [o.strip().lower() for o in spec.outputs] or ["chart", "drilldown"]
     for must in ("chart", "drilldown"):
         if must not in outputs:

@@ -366,7 +366,7 @@ end: `m.[period_date] BETWEEN @start_date AND p.[period_end]`. The drilldown use
 
 ### 7.11 Windows
 
-A window is a date range the request fixes from `@as_of` instead of the dashboard range:
+A window is a date range the request fixes instead of the dashboard range, counted from `@as_of` or named in calendar dates:
 - **Look-ahead** ("next 4 months", "coming 30 days"):
   `DECLARE @window_start DATE = @as_of;` and `DECLARE @window_end DATE = DATEADD(MONTH, @lookahead_months, @as_of);`.
 - **Look-back in months** ("last N months", "past N months", any N): N whole calendar months, the current month
@@ -380,6 +380,20 @@ A window is a date range the request fixes from `@as_of` instead of the dashboar
     to `@as_of`. "Last month" is never the month before it, and write no `ASSUMED:` about it.
   - A month window never starts in the middle of a month, whatever N is.
 - **Look-back in days** ("last 30 days"): `@window_start = DATEADD(DAY, -@window_days, @as_of)`, `@window_end = @as_of`.
+- **Fixed** (the request names calendar dates, months, quarters or years: "from Feb 2026 to Oct 2026", "between
+  1 Mar 2026 and 15 Jun 2026", "Q2 2026", "first half of 2026", "in 2025", "since March 2026"):
+  - Declare the first and the last day as date literals:
+    `DECLARE @window_start DATE = '2026-02-01';` and `DECLARE @window_end DATE = '2026-10-31';`.
+  - A month runs from its 1st to its last day: "Feb 2026 to Oct 2026" is `'2026-02-01'` to `'2026-10-31'`. A
+    quarter, a half or a year runs from the 1st of its first month to the last day of its last month.
+  - A month or a date named without a year is in the year of `@as_of`:
+    `DECLARE @window_start DATE = DATEFROMPARTS(YEAR(@as_of), 2, 1);` and
+    `DECLARE @window_end DATE = EOMONTH(DATEFROMPARTS(YEAR(@as_of), 10, 1));`.
+  - A range with a start only ("since March 2026", "from 1 Mar 2026") ends at `@as_of`:
+    `DECLARE @window_end DATE = @as_of;`.
+  - The window is used as written, also when it ends after `@as_of`: its later periods are kept, with no
+    actuals yet.
+  - These dates go only in the window. The dashboard parameters keep the defaults of §8.2.
 - Declare the length as a value (`@lookahead_months`, or `@window_days INT = 30` for days) and build the window from
   it.
 - The window replaces `@start_date` and `@end_date` in the placing condition. The parameters stay declared.
@@ -444,6 +458,8 @@ DECLARE @plant      NVARCHAR(500) = NULL;
 - Never rename a parameter or change its type.
 - Never `SET` a parameter.
 - Never give a fixed date as a default.
+- Keep the defaults above exactly as written. A date range the request names is a window (§7.11), never a
+  default: not `'2026-02-01'`, not `DATEFROMPARTS(YEAR(GETDATE()), 2, 1)`.
 
 **The as-of date** comes right after the parameters. Use it wherever the logic says "today", "current date",
 "pending", "issued by" or "days left":

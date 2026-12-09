@@ -46,7 +46,6 @@
       <h2>Chart request</h2>
       <textarea id="request" placeholder="e.g. FLAF pending past their deadline by month, with plan and actual"></textarea>
       <div class="row">
-        <label>Subject <select id="area"><option value="">guess from the request</option></select></label>
         <label><input type="checkbox" checked disabled> chart</label>
         <label><input type="checkbox" checked disabled> drilldown</label>
         <label id="scbox" hidden><input type="checkbox" id="sc"> ATNM vs SC drilldown</label>
@@ -85,13 +84,11 @@ const keyQuery = () => apiKey ? `?api_key=${encodeURIComponent(apiKey)}` : "";
 
 api("/api/areas").then(r => r.json()).then(list => {
   areas = list;
-  for (const a of list) $("area").insertAdjacentHTML("beforeend", `<option value="${esc(a.name)}">${esc(a.title || a.name)}</option>`);
   showSc();
 });
-$("area").onchange = showSc;
+// the subject is chosen by the router (keywords, else the model); the SC box shows when any subject has one
 function showSc() {
-  const a = areas.find(x => x.name === $("area").value);
-  $("scbox").hidden = !(a ? a.outputs.includes("sc_drilldown") : areas.some(x => x.outputs.includes("sc_drilldown")));
+  $("scbox").hidden = !areas.some(x => x.outputs.includes("sc_drilldown"));
 }
 
 function add(cls, html) {
@@ -158,7 +155,7 @@ $("go").onclick = async () => {
   $("go").disabled = true; $("timeline").innerHTML = "";
   $("badge").innerHTML = `<span class="badge run">RUNNING</span>`;
   $("result").innerHTML = `<span class="mute">The agents are working: follow the live log.</span>`;
-  const body = {request, area: $("area").value, no_run: $("norun").checked,
+  const body = {request, no_run: $("norun").checked,
                 outputs: ["chart", "drilldown", ...($("sc").checked ? ["sc_drilldown"] : [])]};
   const resp = await api("/api/runs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   if (!resp.ok) { $("go").disabled = false; $("badge").innerHTML = ""; return alert((await resp.json()).detail); }
