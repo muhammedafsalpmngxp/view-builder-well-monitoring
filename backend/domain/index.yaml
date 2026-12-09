@@ -87,6 +87,33 @@ areas:
                 Rig On, "issued late" and lead time against rig-on, in every chart kind. Words such as "by issue", "by issue date",
                 "by issued month" or "delay by issue" in the request name the measure (FLAFs judged at issue), not its placing
                 date: never place a delayed FLAF by the FLAF Issue Date, and write no `ASSUMED:` about it.
+          # "last N months" is N whole calendar months, the current month included; a period ends at its own
+          # period_end, never at the next period's start (2026-12-09)
+          - find: |-
+              - **Look-back** ("last 3 months"): `@window_start = DATEADD(MONTH, -<months>, @as_of)`, `@window_end = @as_of`.
+            replace: |-
+              - **Look-back in months** ("last N months", "past N months", any N): N whole calendar months, the current month
+                included. The current month runs to `@as_of`.
+                - Declare N, the number from the request (§7.12), and build the window from it:
+                  `DECLARE @lookback_months INT = <N>;`,
+                  `DECLARE @window_start DATE = DATEADD(MONTH, 1 - @lookback_months, DATEFROMPARTS(YEAR(@as_of), MONTH(@as_of), 1));`
+                  and `DECLARE @window_end DATE = @as_of;`.
+                - The window is the current month and the N − 1 whole months before it.
+                - **"Last month"**, "past month" and "this month", with no number, mean N = 1: the current month, 1st of the month
+                  to `@as_of`. "Last month" is never the month before it, and write no `ASSUMED:` about it.
+                - A month window never starts in the middle of a month, whatever N is.
+              - **Look-back in days** ("last 30 days"): `@window_start = DATEADD(DAY, -@window_days, @as_of)`, `@window_end = @as_of`.
+          - find: |-
+              - Never build periods yourself.
+            replace: |-
+              - Never build periods yourself.
+              - A period ends at the `period_end` of `fn_GetPeriods`, cut to the range or the window. Never work out a period's end
+                from the next period's start (`LEAD`).
+          - find: |-
+              8. **Periods:** they come from `fn_GetPeriods`, cut to the range or the window, and empty periods are kept.
+            replace: |-
+              8. **Periods:** they come from `fn_GetPeriods`, cut to the range or the window, and empty periods are kept. Each
+                 ends at its own `period_end`, never at the next period's start. A month look-back starts on the 1st (§7.11).
     tables:
       - well.well_master
       - ref.cluster

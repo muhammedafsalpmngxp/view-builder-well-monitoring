@@ -369,7 +369,17 @@ end: `m.[period_date] BETWEEN @start_date AND p.[period_end]`. The drilldown use
 A window is a date range the request fixes from `@as_of` instead of the dashboard range:
 - **Look-ahead** ("next 4 months", "coming 30 days"):
   `DECLARE @window_start DATE = @as_of;` and `DECLARE @window_end DATE = DATEADD(MONTH, @lookahead_months, @as_of);`.
-- **Look-back** ("last 3 months"): `@window_start = DATEADD(MONTH, -<months>, @as_of)`, `@window_end = @as_of`.
+- **Look-back in months** ("last N months", "past N months", any N): N whole calendar months, the current month
+  included. The current month runs to `@as_of`.
+  - Declare N, the number from the request (§7.12), and build the window from it:
+    `DECLARE @lookback_months INT = <N>;`,
+    `DECLARE @window_start DATE = DATEADD(MONTH, 1 - @lookback_months, DATEFROMPARTS(YEAR(@as_of), MONTH(@as_of), 1));`
+    and `DECLARE @window_end DATE = @as_of;`.
+  - The window is the current month and the N − 1 whole months before it.
+  - **"Last month"**, "past month" and "this month", with no number, mean N = 1: the current month, 1st of the month
+    to `@as_of`. "Last month" is never the month before it, and write no `ASSUMED:` about it.
+  - A month window never starts in the middle of a month, whatever N is.
+- **Look-back in days** ("last 30 days"): `@window_start = DATEADD(DAY, -@window_days, @as_of)`, `@window_end = @as_of`.
 - Declare the length as a value (`@lookahead_months`, or `@window_days INT = 30` for days) and build the window from
   it.
 - The window replaces `@start_date` and `@end_date` in the placing condition. The parameters stay declared.
@@ -515,6 +525,8 @@ Periods AS
 
 **Building the periods:**
 - Never build periods yourself.
+- A period ends at the `period_end` of `fn_GetPeriods`, cut to the range or the window. Never work out a period's end
+  from the next period's start (`LEAD`).
 - The statement that reads `Periods` ends with `OPTION (MAXRECURSION 0);`.
 
 **Keeping every period:**
@@ -1593,7 +1605,8 @@ The chart then counts `Bands b LEFT JOIN CategoryRows r ON r.[sort_order] = b.[s
 7. **Statuses:** Issued After Rig On is counted as delayed (§5.2), and every delayed FLAF is placed by the Scheduled
    Rig On, never by the FLAF Issue Date (§7.1). A status chart's categories add up to its population, except a group
    category.
-8. **Periods:** they come from `fn_GetPeriods`, cut to the range or the window, and empty periods are kept.
+8. **Periods:** they come from `fn_GetPeriods`, cut to the range or the window, and empty periods are kept. Each
+   ends at its own `period_end`, never at the next period's start. A month look-back starts on the 1st (§7.11).
    `ORDER BY seq` and `OPTION (MAXRECURSION 0)`.
 9. **Names:** the series, category and figure names match the request or §6 exactly, and the numbers in the names
    match the values. Every text value comes from this file or the request (§7.13).
