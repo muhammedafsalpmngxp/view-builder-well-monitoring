@@ -143,6 +143,55 @@ areas:
               - Never give a fixed date as a default.
               - Keep the defaults above exactly as written. A date range the request names is a window (§7.11), never a
                 default: not `'2026-02-01'`, not `DATEFROMPARTS(YEAR(GETDATE()), 2, 1)`.
+          # engineering dates as the published FLAF Action chart reads them: received = actual_end, action =
+          # actual_start; the action delay counts actioned tasks only (2026-12-09)
+          - find: |-
+              | | `actual_start` | **FLAF received** from the client. Text, may be blank. |
+              | | `actual_end` | **Review and action done**. Text, may be blank. |
+            replace: |-
+              | | `actual_start` | **Review and action done** (the action date). Text, may be blank. |
+              | | `actual_end` | **FLAF received** from the client (the received date). Text, may be blank. |
+          - find: |-
+              | `received_date` | `NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_start])), '') AS DATE), '19000101')` | FLAF received from the client |
+              | action date as of `@as_of` | `CASE WHEN [action_date] <= @as_of THEN [action_date] END`, with `action_date` read like `received_date` from `actual_end` | Review and action done; NULL while waiting |
+            replace: |-
+              | `received_date` | `NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_end])), '') AS DATE), '19000101')` | FLAF received from the client |
+              | action date as of `@as_of` | `CASE WHEN [action_date] <= @as_of THEN [action_date] END`, with `action_date` read like `received_date` from `actual_start` | Review and action done; NULL while waiting |
+          - find: |-
+              - **One task per `code`:** keep the row with the latest received date, then the latest action date.
+            replace: |-
+              - **Received is `actual_end`, action is `actual_start`**, as the published FLAF Action chart reads them. Never swap
+                them back.
+              - **One task per `code`:** keep the row with the latest action date, then the latest received date.
+          - find: |-
+              | "Actual - FLAFs pending for review & action > 10 days from receipt of FLAF from client" | Received by `@as_of`, and Days to Action > `@action_days` | FLAF Received date | `0`, named with `Plan - ` |
+            replace: |-
+              | "Actual - FLAFs pending for review & action > 10 days from receipt of FLAF from client" | Received and actioned by `@as_of`, and Days to Action > `@action_days`; a task still waiting is not counted | FLAF Received date | `0`, named with `Plan - ` |
+          - find: |2-
+                      NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_start])), '') AS DATE), '19000101')           AS [received_date],
+                      NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_end])),   '') AS DATE), '19000101')           AS [action_date]
+            replace: |2-
+                      NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_end])),   '') AS DATE), '19000101')           AS [received_date],
+                      NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_start])), '') AS DATE), '19000101')           AS [action_date]
+          - find: "ROW_NUMBER() OVER (PARTITION BY [code] ORDER BY [received_date] DESC, [action_date] DESC) AS [rn]"
+            replace: "ROW_NUMBER() OVER (PARTITION BY [code] ORDER BY [action_date] DESC, [received_date] DESC) AS [rn]"
+          - find: |2-
+                  -- not acted on within @action_days of receipt (waiting FLAFs count up to @as_of); placed by the received date
+                  SELECT
+                      [well_id], [cluster_code], [well_type_id], [well_name],
+                      [received_date], [action_date], [days_to_action],
+                      [received_date] AS [period_date]
+                  FROM EngFacts
+                  WHERE [days_to_action] > @action_days
+            replace: |2-
+                  -- actioned more than @action_days after receipt (waiting FLAFs are not counted); placed by the received date
+                  SELECT
+                      [well_id], [cluster_code], [well_type_id], [well_name],
+                      [received_date], [action_date], [days_to_action],
+                      [received_date] AS [period_date]
+                  FROM EngFacts
+                  WHERE [action_date] IS NOT NULL
+                    AND [days_to_action] > @action_days
     tables:
       - well.well_master
       - ref.cluster

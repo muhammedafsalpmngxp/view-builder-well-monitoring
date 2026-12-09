@@ -31,8 +31,8 @@ EngTasks AS
         NULLIF(CASE WHEN CHARINDEX('-', e.[code]) > 0
                     THEN RIGHT(e.[code], CHARINDEX('-', REVERSE(e.[code])) - 1) END, '')            AS [well_id],
         CAST(e.[cluster_code] AS VARCHAR(100))                                                     AS [task_cluster_code],
-        NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_start])), '') AS DATE), '19000101')           AS [received_date],
-        NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_end])),   '') AS DATE), '19000101')           AS [action_date]
+        NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_end])),   '') AS DATE), '19000101')           AS [received_date],
+        NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_start])), '') AS DATE), '19000101')           AS [action_date]
     FROM [AlTasnimBI].[core].[engineering_task_plan] e
     WHERE e.[code] LIKE 'ENG1000-%'
       AND e.[attributes] LIKE '%FL & HUP%'
@@ -41,7 +41,7 @@ LatestTask AS
 (
     SELECT
         [code], [well_id], [task_cluster_code], [received_date], [action_date],
-        ROW_NUMBER() OVER (PARTITION BY [code] ORDER BY [received_date] DESC, [action_date] DESC) AS [rn]
+        ROW_NUMBER() OVER (PARTITION BY [code] ORDER BY [action_date] DESC, [received_date] DESC) AS [rn]
     FROM EngTasks
     WHERE [received_date] IS NOT NULL
 ),
@@ -85,13 +85,14 @@ EngFacts AS
 ),
 MeasureRows AS
 (
-    -- not acted on within @action_days of receipt (waiting FLAFs count up to @as_of); placed by the received date
+    -- actioned more than @action_days after receipt (waiting FLAFs are not counted); placed by the received date
     SELECT
         [well_id], [cluster_code], [well_type_id], [well_name],
         [received_date], [action_date], [days_to_action],
         [received_date] AS [period_date]
     FROM EngFacts
-    WHERE [days_to_action] > @action_days
+    WHERE [action_date] IS NOT NULL
+      AND [days_to_action] > @action_days
 )
 SELECT
     p.[period_label]            AS [Parameter],

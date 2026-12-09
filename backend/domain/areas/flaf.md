@@ -81,8 +81,8 @@ chart (§11). Run the self-check (§19) and reply in the layout the prompt gives
 | `[AlTasnimBI].[dbo].[activity_taskplan_job_progress]` (ATNM's construction plan) | `well_id`, `task_name`, `target_start_date` | The row with `task_name = 'Flowline Start'` holds the **planned Flowline Start** |
 | `[AlTasnimBI].[core].[engineering_task_plan]` (engineering's tasks) | `code` | The FLAF review task has `code LIKE 'ENG1000-%'`. The text after the last `-` is the well id. |
 | | `attributes` | Contains `FL & HUP` for flowline and hook-up tasks |
-| | `actual_start` | **FLAF received** from the client. Text, may be blank. |
-| | `actual_end` | **Review and action done**. Text, may be blank. |
+| | `actual_start` | **Review and action done** (the action date). Text, may be blank. |
+| | `actual_end` | **FLAF received** from the client (the received date). Text, may be blank. |
 | | `cluster_code` | Use it only when the well has no `well_master` row |
 
 ---
@@ -197,12 +197,14 @@ The FLAF facts of a sequence well come from its `well_master` row (`LEFT JOIN` o
 |---|---|---|
 | the FLAF review task | `e.[code] LIKE 'ENG1000-%' AND e.[attributes] LIKE '%FL & HUP%'` | |
 | task well id | `NULLIF(CASE WHEN CHARINDEX('-', e.[code]) > 0 THEN RIGHT(e.[code], CHARINDEX('-', REVERSE(e.[code])) - 1) END, '')` | Text after the last `-` |
-| `received_date` | `NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_start])), '') AS DATE), '19000101')` | FLAF received from the client |
-| action date as of `@as_of` | `CASE WHEN [action_date] <= @as_of THEN [action_date] END`, with `action_date` read like `received_date` from `actual_end` | Review and action done; NULL while waiting |
+| `received_date` | `NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_end])), '') AS DATE), '19000101')` | FLAF received from the client |
+| action date as of `@as_of` | `CASE WHEN [action_date] <= @as_of THEN [action_date] END`, with `action_date` read like `received_date` from `actual_start` | Review and action done; NULL while waiting |
 | waiting | received by `@as_of`, and no action date by `@as_of` | |
 | `days_to_action` | `DATEDIFF(DAY, [received_date], CASE WHEN [action_date] <= @as_of THEN [action_date] ELSE @as_of END)` | Up to the action, or up to `@as_of` while waiting |
 
-- **One task per `code`:** keep the row with the latest received date, then the latest action date.
+- **Received is `actual_end`, action is `actual_start`**, as the published FLAF Action chart reads them. Never swap
+  them back.
+- **One task per `code`:** keep the row with the latest action date, then the latest received date.
 - **Cluster:** the well's cluster from `well_master`. When the well has no `well_master` row, use the task's
   `cluster_code`.
 - A task without a received date has not started: it is never counted.
@@ -237,7 +239,7 @@ Anything else you build from §5 and §7.
 | "Plan - As per PDO rig Sequence (Nos)" | Wells whose rig-sequence rig-on is in the window (§7.11) | the window | — |
 | "Actual - Issued (Nos)" against the rig sequence | The planned wells whose FLAF Issue Date is `BETWEEN @start_date AND @as_of` | the window | — |
 | "Backlogs (-) / Extra (+) Against Rig-Sequence (Nos)" | Actual − Plan (§7.9) | the window | — |
-| "Actual - FLAFs pending for review & action > 10 days from receipt of FLAF from client" | Received by `@as_of`, and Days to Action > `@action_days` | FLAF Received date | `0`, named with `Plan - ` |
+| "Actual - FLAFs pending for review & action > 10 days from receipt of FLAF from client" | Received and actioned by `@as_of`, and Days to Action > `@action_days`; a task still waiting is not counted | FLAF Received date | `0`, named with `Plan - ` |
 
 ---
 
@@ -1467,8 +1469,8 @@ EngTasks AS
         NULLIF(CASE WHEN CHARINDEX('-', e.[code]) > 0
                     THEN RIGHT(e.[code], CHARINDEX('-', REVERSE(e.[code])) - 1) END, '')            AS [well_id],
         CAST(e.[cluster_code] AS VARCHAR(100))                                                     AS [task_cluster_code],
-        NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_start])), '') AS DATE), '19000101')           AS [received_date],
-        NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_end])),   '') AS DATE), '19000101')           AS [action_date]
+        NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_end])),   '') AS DATE), '19000101')           AS [received_date],
+        NULLIF(TRY_CAST(NULLIF(LTRIM(RTRIM(e.[actual_start])), '') AS DATE), '19000101')           AS [action_date]
     FROM [AlTasnimBI].[core].[engineering_task_plan] e
     WHERE e.[code] LIKE 'ENG1000-%'
       AND e.[attributes] LIKE '%FL & HUP%'
@@ -1477,7 +1479,7 @@ LatestTask AS
 (
     SELECT
         [code], [well_id], [task_cluster_code], [received_date], [action_date],
-        ROW_NUMBER() OVER (PARTITION BY [code] ORDER BY [received_date] DESC, [action_date] DESC) AS [rn]
+        ROW_NUMBER() OVER (PARTITION BY [code] ORDER BY [action_date] DESC, [received_date] DESC) AS [rn]
     FROM EngTasks
     WHERE [received_date] IS NOT NULL
 ),
@@ -1521,13 +1523,14 @@ EngFacts AS
 ),
 MeasureRows AS
 (
-    -- not acted on within @action_days of receipt (waiting FLAFs count up to @as_of); placed by the received date
+    -- actioned more than @action_days after receipt (waiting FLAFs are not counted); placed by the received date
     SELECT
         [well_id], [cluster_code], [well_type_id], [well_name],
         [received_date], [action_date], [days_to_action],
         [received_date] AS [period_date]
     FROM EngFacts
-    WHERE [days_to_action] > @action_days
+    WHERE [action_date] IS NOT NULL
+      AND [days_to_action] > @action_days
 )
 ```
 
