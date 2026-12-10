@@ -1,0 +1,29 @@
+# SQL ViewBuilder.
+#   local / server:  cp backend/.env.example backend/.env   (fill it in), then
+#                    docker compose build && docker compose up -d
+#   dev (live code): docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+services:
+  app:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: sql-viewbuilder:latest
+    container_name: sql-viewbuilder
+    env_file: backend/.env
+    ports:
+      # host side is loopback only: reach it at http://127.0.0.1:8090, or put nginx in front of it
+      - "127.0.0.1:${SVB_PORT:-8090}:8090"
+    volumes:
+      - svb_cache:/app/backend/cache   # table structure/values (rebuilt after 24 h)
+      - svb_out:/app/backend/out       # one folder per run
+      - svb_logs:/app/backend/logs     # rotating log file
+    # Database on the same machine as Docker? Put SVB_DB_SERVER=host.docker.internal in .env and uncomment:
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    init: true
+
+volumes:
+  svb_cache:
+  svb_out:
+  svb_logs:

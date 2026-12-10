@@ -1,0 +1,12 @@
+# Opt-in development overlay: live code, auto-reload. NOT loaded by a plain `docker compose up`.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+services:
+  app:
+    volumes:
+      - ./backend:/app/backend
+      - ./frontend:/app/frontend
+      # keep the runtime folders on their volumes, not the host's ./backend/{cache,out,logs}
+      - svb_cache:/app/backend/cache
+      - svb_out:/app/backend/out
+      - svb_logs:/app/backend/logs
+    command: ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8090", "--reload", "--reload-dir", "/app/backend/app", "--log-level", "info"]

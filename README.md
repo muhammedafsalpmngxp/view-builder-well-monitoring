@@ -97,6 +97,9 @@ $py = "python"
 > All backend commands run from **`backend/`**. Nothing needs installing as a package: `python main.py` finds
 > `app/` next to it. (`pip install -e .` still works and adds the short command `sqlviewbuilder`.)
 
+> **Docker:** `docker compose build && docker compose up -d` runs the app without installing Python or the ODBC
+> driver. See [docs/DOCKER.md](docs/DOCKER.md).
+
 ## Configure `backend/.env`
 
 ```powershell

@@ -1,0 +1,40 @@
+.git
+.gitattributes
+.gitignore
+.claude
+.superpowers
+.vscode
+.idea
+
+# secrets: never in the image (compose passes backend/.env at run time)
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+
+# generated at run time (kept on volumes)
+backend/cache
+backend/out
+backend/logs
+
+# not needed to run
+backend/tests
+backend/eval
+docs
+/README.md
+
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+.venv
+venv
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+docker-compose*.yml
