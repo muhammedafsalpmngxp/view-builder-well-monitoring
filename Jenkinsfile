@@ -4,10 +4,17 @@
 // Nothing is built or pushed on Jenkins, so no build agent / EC2 start-stop / registry is involved.
 //
 // Job:   Pipeline script from SCM, this repo, branch */dev-1.0, script path Jenkinsfile.
-// Needs: - Jenkins SSH credential (id below) for webuser@SERVER_HOST; plugin "SSH Agent".
+// Needs: - Jenkins "SSH Username with private key" credential (id below) for webuser@SERVER_HOST.
 //        - The server can `git clone` REPO_URL (e.g. a read-only deploy key for webuser on that repo).
 //        - backend/.env created by hand on the server. This pipeline never writes it.
 //        - webuser can run docker (docker group) and has the compose plugin.
+
+// Runs body with the SSH key in $SSH_KEY (no SSH Agent plugin needed).
+def withSsh(Closure body) {
+  withCredentials([sshUserPrivateKey(credentialsId: env.SSH_CRED_ID, keyFileVariable: 'SSH_KEY')]) {
+    body()
+  }
+}
 
 pipeline {
   agent any
@@ -26,7 +33,7 @@ pipeline {
   environment {
     SERVER_HOST = '15.206.77.216'
     SERVER_USER = 'webuser'
-    SSH_CRED_ID = 'qa-webuser-ssh'   // TODO: set to the real Jenkins credential id
+    SSH_CRED_ID = 'qa-webuser-ssh'
     REPO_URL    = 'git@github.com:muhammedafsalpmngxp/view-builder-well-monitoring.git'
     BASE_DIR    = '/home/webuser/projects'
     APP_DIR     = '/home/webuser/projects/view-builder-well-monitoring'
@@ -35,8 +42,9 @@ pipeline {
   stages {
     stage('Preflight') {
       steps {
-        sshagent(credentials: [env.SSH_CRED_ID]) {
+        withSsh {
           sh '''
+            ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }
             ssh -o StrictHostKeyChecking=accept-new "$SERVER_USER@$SERVER_HOST" 'bash -s' <<'REMOTE'
 set -eu
 docker compose version
@@ -55,8 +63,9 @@ REMOTE
 
     stage('Sync code') {
       steps {
-        sshagent(credentials: [env.SSH_CRED_ID]) {
+        withSsh {
           sh '''
+            ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }
             ssh -o StrictHostKeyChecking=accept-new "$SERVER_USER@$SERVER_HOST" \
               "BRANCH='$BRANCH' REPO_URL='$REPO_URL' BASE_DIR='$BASE_DIR' APP_DIR='$APP_DIR' bash -s" <<'REMOTE'
 set -eu
@@ -81,24 +90,25 @@ REMOTE
 
     stage('Build') {
       steps {
-        sshagent(credentials: [env.SSH_CRED_ID]) {
-          sh 'ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' && docker compose build"'
+        withSsh {
+          sh 'ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }; ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' && docker compose build"'
         }
       }
     }
 
     stage('Deploy') {
       steps {
-        sshagent(credentials: [env.SSH_CRED_ID]) {
-          sh 'ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' && docker compose up -d && docker image prune -f"'
+        withSsh {
+          sh 'ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }; ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' && docker compose up -d && docker image prune -f"'
         }
       }
     }
 
     stage('Verify') {
       steps {
-        sshagent(credentials: [env.SSH_CRED_ID]) {
+        withSsh {
           sh '''
+            ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }
             ssh "$SERVER_USER@$SERVER_HOST" "APP_DIR='$APP_DIR' bash -s" <<'REMOTE'
 set -eu
 cd "$APP_DIR"
@@ -123,8 +133,8 @@ REMOTE
 
   post {
     failure {
-      sshagent(credentials: [env.SSH_CRED_ID]) {
-        sh 'ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' 2>/dev/null && docker compose logs --tail 50" || true'
+      withSsh {
+        sh 'ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }; ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' 2>/dev/null && docker compose logs --tail 50" || true'
       }
     }
   }
