@@ -1,6 +1,7 @@
 // Deploy SQL ViewBuilder to the app server by building on the server itself.
 //
 // Flow: ssh to the server -> clone or pull the repo -> docker compose build -> docker compose up -d -> verify.
+// Compose runs with --env-file backend/.env so ${SVB_PORT} etc. in docker-compose.yml come from that one file.
 // Nothing is built or pushed on Jenkins, so no build agent / EC2 start-stop / registry is involved.
 //
 // Job:   Pipeline script from SCM, this repo, branch */dev-1.0, script path Jenkinsfile.
@@ -91,7 +92,7 @@ REMOTE
     stage('Build') {
       steps {
         withSsh {
-          sh 'ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }; ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' && docker compose build"'
+          sh 'ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }; ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' && docker compose --env-file backend/.env build"'
         }
       }
     }
@@ -99,7 +100,7 @@ REMOTE
     stage('Deploy') {
       steps {
         withSsh {
-          sh 'ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }; ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' && docker compose up -d && docker image prune -f"'
+          sh 'ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }; ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' && docker compose --env-file backend/.env up -d && docker image prune -f"'
         }
       }
     }
@@ -112,8 +113,8 @@ REMOTE
             ssh "$SERVER_USER@$SERVER_HOST" "APP_DIR='$APP_DIR' bash -s" <<'REMOTE'
 set -eu
 cd "$APP_DIR"
-docker compose ps
-port=$(grep -E '^SVB_PORT=' .env 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '"' || true)
+docker compose --env-file backend/.env ps
+port=$(grep -E '^SVB_PORT=' backend/.env 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '"' || true)
 port=${port:-8090}
 for i in $(seq 1 20); do
   if curl -fsS "http://127.0.0.1:${port}/api/health" >/dev/null; then
@@ -134,7 +135,7 @@ REMOTE
   post {
     failure {
       withSsh {
-        sh 'ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }; ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' 2>/dev/null && docker compose logs --tail 50" || true'
+        sh 'ssh() { command ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$@"; }; ssh "$SERVER_USER@$SERVER_HOST" "cd \'$APP_DIR\' 2>/dev/null && docker compose --env-file backend/.env logs --tail 50" || true'
       }
     }
   }
